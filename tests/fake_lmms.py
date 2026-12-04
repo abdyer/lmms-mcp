@@ -139,7 +139,7 @@ class FakeLmms:
         """Stop like a clean exit (`remove_file`), or like a crash."""
         self._stop.set()
         for client in list(self._clients):
-            client.close()
+            client.stop()
         if sys.platform == "win32":
             self._unblock_pipe_accept()
         else:
@@ -303,6 +303,12 @@ class _UnixClient:
         with self._lock:
             self._conn.sendall(data)
 
+    def stop(self) -> None:
+        try:
+            self._conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
     def close(self) -> None:
         try:
             self._conn.shutdown(socket.SHUT_RDWR)
@@ -312,20 +318,26 @@ class _UnixClient:
 
 
 class _PipeClient:
+    """One pipe instance. It never blocks in ReadFile: a synchronous pipe handle runs one
+    operation at a time, so a blocked read would also block the close from `stop()`."""
+
     def __init__(self, handle: int) -> None:
         self._handle = handle
+        self._stop = threading.Event()
         self._closed = False
 
     def lines(self):
         import _winapi
 
         buffer = b""
-        while True:
+        while not self._stop.is_set():
             try:
-                chunk, _ = _winapi.ReadFile(self._handle, 65536)
+                available = _winapi.PeekNamedPipe(self._handle)[0]
+                if not available:
+                    time.sleep(0.005)
+                    continue
+                chunk, _ = _winapi.ReadFile(self._handle, available)
             except OSError:
-                return
-            if not chunk:
                 return
             buffer += chunk
             while b"\n" in buffer:
@@ -340,21 +352,17 @@ class _PipeClient:
 
         _winapi.WriteFile(self._handle, data)
 
+    def stop(self) -> None:
+        """From another thread: the session thread stops and closes the pipe."""
+        self._stop.set()
+
     def close(self) -> None:
+        """From the session thread only."""
         import _winapi
 
-        if self._closed:
-            return
-        self._closed = True
-        try:
-            _winapi.FlushFileBuffers(self._handle)
-        except (OSError, AttributeError):
-            pass
-        try:
-            _winapi.DisconnectNamedPipe(self._handle)
-        except (OSError, AttributeError):
-            pass
-        _winapi.CloseHandle(self._handle)
+        if not self._closed:
+            self._closed = True
+            _winapi.CloseHandle(self._handle)
 
 
 # A scripted connection with no socket
