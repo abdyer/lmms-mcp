@@ -27,6 +27,11 @@ import anyio
 from lmms_mcp.transport import TransportClosed
 
 PROTOCOL = 1
+
+# Windows pipe modes; _winapi does not define them. QLocalServer uses byte mode too.
+PIPE_TYPE_BYTE = 0
+PIPE_READMODE_BYTE = 0
+PIPE_WAIT = 0
 METHODS = ["get_project_summary", "set_tempo"]
 
 
@@ -125,8 +130,8 @@ class FakeLmms:
         thread = threading.Thread(target=accept, daemon=True)
         thread.start()
         self._threads.append(thread)
-        if sys.platform == "win32":
-            self._pipe_ready.wait(5)
+        if sys.platform == "win32" and not self._pipe_ready.wait(5):
+            raise RuntimeError("the fake named pipe server did not start")
         self.write_connection_file()
         return self
 
@@ -172,7 +177,7 @@ class FakeLmms:
             handle = _winapi.CreateNamedPipe(
                 self.address,
                 _winapi.PIPE_ACCESS_DUPLEX,
-                _winapi.PIPE_TYPE_BYTE | _winapi.PIPE_READMODE_BYTE | _winapi.PIPE_WAIT,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
                 _winapi.PIPE_UNLIMITED_INSTANCES,
                 65536,
                 65536,

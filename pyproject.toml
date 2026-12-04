@@ -23,3 +23,5 @@ build-backend = "uv_build"
 testpaths = ["tests"]
 pythonpath = ["tests"]
 addopts = "-ra"
+# An error in a fake server thread fails the test
+filterwarnings = ["error::pytest.PytestUnhandledThreadExceptionWarning"]
