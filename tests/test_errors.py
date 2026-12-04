@@ -20,11 +20,16 @@ def test_project_replaced_says_to_read_the_project_again():
 
 
 def test_stale_object_says_to_list_again():
-    for reason in ("not_found", "wrong_kind"):
-        t = text(-32010, "No such track.", {"reason": reason, "handle": "g:track:9"})
-        assert t.startswith("This object no longer exists (deleted or undone). List again")
-        assert "g:track:9" in t
-        assert "No such track." in t
+    t = text(-32010, "No such track.", {"reason": "not_found", "handle": "g:track:9"})
+    assert t.startswith("This object no longer exists (deleted or undone). List again")
+    assert "g:track:9" in t
+    assert "No such track." in t
+
+
+def test_a_handle_of_the_wrong_kind_is_not_called_deleted():
+    t = text(-32010, "This handle is not a track.", {"reason": "wrong_kind", "param": "track", "handle": "g:knob:9"})
+    assert t.startswith("This handle is not a track. Use a handle of the kind")
+    assert "no longer exists" not in t
 
 
 def test_path_not_found_shows_the_names():
@@ -81,3 +86,72 @@ def test_internal_and_unknown_codes_are_bugs():
         t = describe(code, "Something broke.", {})
         assert t.startswith("LMMS reported an internal error: Something broke.")
         assert "probably a bug" in t
+
+
+# Every reason that the socket gives, with an example of its data
+REASONS = {
+    (-32602, "bad_note"): ("add[1]: 'length' must be a whole number from 1 to 2147483647.", {"param": "add", "index": 1}),
+    (-32602, "conflicting_params"): ("Give either 'replace', or 'add' and 'remove', not both.", {"param": "replace"}),
+    (-32602, "out_of_range"): ("The value must be from 0 to 1.", {"param": "value", "min": 0, "max": 1}),
+    (-32602, "not_whole"): ("The value must be a whole number.", {"param": "value"}),
+    (-32602, "unknown_option"): ("'Saw' is not an option.", {"param": "value", "options": ["Sine", "Square"]}),
+    (-32602, "bad_value"): ("The value must be a number.", {"param": "value"}),
+    (-32602, "wrong_object"): ("Param 'knob' must address a knob.", {"param": "knob"}),
+    (-32602, "bad_address"): ("This is not a handle or a path.", {"param": "track"}),
+    (-32602, "wrong_track_type"): ("This track is not an instrument track.", {"param": "track", "type": "sample"}),
+    (-32602, "wrong_clip_kind"): ("This clip is not a MIDI clip.", {"param": "clip", "kind": "automation"}),
+    (-32602, "unknown_plugin"): ("There is no instrument plugin named 'x'.", {"param": "plugin", "valid": ["kicker"]}),
+    (-32602, "note_not_found"): ("remove[0]: no note has start 96 and key 61.", {"param": "remove", "index": 0, "start": 96, "key": 61}),
+    (-32602, "duplicate_note"): ("add[2]: another note has start 24 and key 60.", {"param": "add", "index": 2, "start": 24, "key": 60}),
+    (-32602, "no_params"): ("Give at least one of 'enabled', 'begin' and 'end'.", {}),
+    (-32602, "empty_loop"): ("The loop end must be after the loop begin.", {"begin": 192, "end": 96}),
+    (-32602, "not_absolute"): ("Param 'path' must be an absolute path.", {"param": "path"}),
+    (-32602, "bad_extension"): ("The file must end in .mmp or .mmpz.", {"param": "path", "valid": [".mmp", ".mmpz"]}),
+    (-32602, "folder_not_found"): ("The folder does not exist.", {"param": "path"}),
+    (-32602, "not_a_file"): ("The path is not a file.", {"param": "path"}),
+    (-32012, "file_exists"): ("The file exists. Set 'overwrite' to true to replace it.", {"file": "/a/b.mmp"}),
+    (-32012, "symlink"): ("The file is a symbolic link.", {"file": "/a/b.mmp"}),
+    (-32012, "write_failed"): ("LMMS could not write the file.", {"file": "/a/b.mmp"}),
+    (-32012, "no_file"): ("The project has no file yet. Give a 'path'.", {}),
+    (-32012, "plugin_load_failed"): ("The plugin 'x' did not load.", {"param": "plugin"}),
+    (-32012, "nothing_to_undo"): ("There is nothing to undo.", {}),
+    (-32012, "nothing_to_redo"): ("There is nothing to redo.", {}),
+    (-32010, "project_replaced"): ("The project was replaced.", {"handle": "g:track:1"}),
+    (-32010, "not_found"): ("This object no longer exists.", {"handle": "g:track:1"}),
+    (-32010, "wrong_kind"): ("This handle is not a track.", {"handle": "g:knob:1"}),
+    (-32010, "path_not_found"): ('Nothing matches "Bas".', {"names": ["Bass"]}),
+    (-32602, "ambiguous_path"): ("Two tracks match.", {"matches": [{"index": 0, "handle": "g:track:1"}]}),
+}
+
+
+def test_each_reason_has_its_own_text():
+    texts = {}
+    for (code, reason), (message, data) in REASONS.items():
+        t = text(code, message, {"reason": reason, **data})
+        # The text is more than the socket message: it says what to do
+        assert t != message, reason
+        texts[reason] = t.replace(message, "")
+    # Take away the message and the details: what is left differs for each reason
+    assert len(set(texts.values())) == len(texts)
+
+
+def test_note_errors_give_beats_and_note_names():
+    t = text(-32602, "remove[0]: no note has start 96 and key 61.",
+             {"reason": "note_not_found", "param": "remove", "index": 0, "start": 96, "key": 61})
+    assert t.startswith("remove[0]: this clip has no note at beat 2 with pitch 61 (C#4). Nothing changed.")
+    assert "get_notes" in t
+    t = text(-32602, "add[2]: another note has start 24 and key 60.",
+             {"reason": "duplicate_note", "param": "add", "index": 2, "start": 24, "key": 60})
+    assert t.startswith("add[2]: another note is at beat 0.5 with pitch 60 (C4). Nothing changed.")
+
+
+def test_an_empty_loop_gives_beats():
+    t = text(-32602, "The loop end must be after the loop begin.", {"reason": "empty_loop", "begin": 192, "end": 96})
+    assert t.startswith("The loop end (beat 2) must be after the loop begin (beat 4). Nothing changed.")
+
+
+def test_details_of_wrong_types_and_files_are_shown():
+    assert "type: sample" in text(-32602, "Not an instrument track.", {"reason": "wrong_track_type", "type": "sample"})
+    assert "kind: automation" in text(-32602, "Not a MIDI clip.", {"reason": "wrong_clip_kind", "kind": "automation"})
+    assert "file: /a/b.mmp" in text(-32012, "The file exists.", {"reason": "file_exists", "file": "/a/b.mmp"})
+    assert "options: Sine, Square" in text(-32602, "Bad.", {"reason": "unknown_option", "options": ["Sine", "Square"]})

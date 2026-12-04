@@ -51,7 +51,7 @@ async def test_a_socket_error_is_a_tool_error_with_its_text(fake_link: LmmsLink,
         result = await client.call_tool("undo", {})
     assert result.is_error
     # The SDK puts "Error executing tool undo: " before the text
-    assert result.content[0].text.endswith("Nothing to undo. (reason: nothing_to_undo)")
+    assert result.content[0].text.endswith("Nothing to undo. The undo history is empty. (reason: nothing_to_undo)")
 
 
 async def test_not_running_is_a_tool_error(folder: Path):
@@ -82,6 +82,11 @@ async def test_stdio_smoke(folder: Path):
     with FakeLmms(runtime, name="smoke") as lmms:
         async with Client(params, raise_exceptions=True) as client:
             tools = await client.list_tools()
-            assert isinstance(tools.tools, list)
+            assert len(tools.tools) == 17
             assert "LMMS" in (client.instructions or "")
-        assert lmms.connections == 0  # The bridge connects on the first call, not at start-up
+            # The bridge connects on the first call, not at start-up
+            assert lmms.connections == 0
+            result = await client.call_tool("set_tempo", {"bpm": 133})
+        assert not result.is_error, result.content[0].text
+        assert result.structured_content == {"tempo": 133}
+        assert lmms.methods_called()[-1] == "set_tempo"

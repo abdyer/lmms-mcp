@@ -108,7 +108,12 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
             "The project in LMMS was replaced (New or Open). All handles are invalid. "
             f"Call get_project_summary again. (LMMS said: {message})"
         )
-    if code == NOT_FOUND and reason in ("not_found", "wrong_kind"):
+    if code == NOT_FOUND and reason == "wrong_kind":
+        return (
+            f"{message} Use a handle of the kind that this argument takes "
+            f"(a track, clip or knob).{_extras(data)}"
+        )
+    if code == NOT_FOUND and reason == "not_found":
         handle = _detail("handle", data.get("handle"))
         return (
             "This object no longer exists (deleted or undone). "
@@ -121,6 +126,17 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
         )
     if code == INVALID_PARAMS and reason == "ambiguous_path":
         return f"{message} Use a handle or an index. Matches: {_matches(data.get('matches'))}"
+    if code == INVALID_PARAMS and reason in _NOTE_TEXTS:
+        return _note_text(reason, message, data)
+    if code == INVALID_PARAMS and reason == "empty_loop":
+        return (
+            f"The loop end (beat {_beats(data.get('end'))}) must be after the loop begin "
+            f"(beat {_beats(data.get('begin'))}). Nothing changed. (LMMS said: {message})"
+        )
+    if code == INVALID_PARAMS and reason in _HINTS:
+        return f"{message} {_HINTS[reason]}{_extras(data)}"
+    if code == NOT_ALLOWED and reason in _HINTS:
+        return f"{message} {_HINTS[reason]}{_extras(data)}"
     if code in (INVALID_PARAMS, NOT_ALLOWED, NOT_FOUND):
         return message + _extras(data)
     if code == UNSUPPORTED_PROTOCOL:
@@ -141,6 +157,64 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
     )
 
 
+# Notes errors: the socket gives ticks and MIDI numbers, the model uses beats and note names
+_NOTE_TEXTS = {
+    "note_not_found": "{entry}: this clip has no note at beat {start} with pitch {pitch}. "
+    "Nothing changed. Call get_notes to see the notes.",
+    "duplicate_note": "{entry}: another note is at beat {start} with pitch {pitch}. Nothing changed. "
+    "Remove that note in the same call, or use another start or pitch.",
+}
+
+# A next step for reasons whose socket message says what is wrong, but not what to do
+_HINTS = {
+    "bad_note": "Nothing changed.",
+    "conflicting_params": "Nothing changed. Use two calls.",
+    "out_of_range": "Nothing changed. Use a value from min to max.",
+    "not_whole": "Nothing changed. Use a whole number.",
+    "unknown_option": "Nothing changed. Use an option label or its index.",
+    "bad_value": "Nothing changed.",
+    "wrong_object": "Use an address of the correct kind.",
+    "bad_address": "Use a handle or a path from a list tool.",
+    "wrong_track_type": "Use an instrument track (see list_tracks).",
+    "wrong_clip_kind": "Use a MIDI clip (see list_clips).",
+    "unknown_plugin": "Call list_plugins and use a name from it.",
+    "no_params": "Nothing changed. Give at least one argument.",
+    "not_absolute": "Nothing changed. Give an absolute path.",
+    "bad_extension": "Nothing changed. Use a path that ends in .mmp or .mmpz.",
+    "folder_not_found": "Nothing changed. Use a folder that exists.",
+    "not_a_file": "Nothing changed. Give a path to a file, not a folder.",
+    "file_exists": "Ask the user before you replace it.",
+    "symlink": "Nothing changed. Give the path of the real file.",
+    "write_failed": "The file may not be saved. Ask the user to check the folder and the disk.",
+    "no_file": "Ask the user where to save, then give an absolute path.",
+    "plugin_load_failed": "No track was added. Try another plugin.",
+    "nothing_to_undo": "The undo history is empty.",
+    "nothing_to_redo": "There is nothing undone to redo.",
+}
+
+
+def _note_text(reason: str, message: str, data: dict[str, Any]) -> str:
+    param = data.get("param", "note")
+    index = data.get("index")
+    entry = f"{param}[{index}]" if index is not None else str(param)
+    key = data.get("key")
+    pitch = f"{key} ({_note_name(key)})" if isinstance(key, int) else str(key)
+    text = _NOTE_TEXTS[reason].format(entry=entry, start=_beats(data.get("start")), pitch=pitch)
+    return f"{text} (LMMS said: {message})"
+
+
+def _beats(ticks: Any) -> str:
+    from .units import to_beats
+
+    return f"{to_beats(ticks):g}" if isinstance(ticks, int | float) else str(ticks)
+
+
+def _note_name(key: int) -> str:
+    from .units import note_name
+
+    return note_name(key) if 0 <= key <= 127 else "?"
+
+
 def _detail(key: str, value: Any) -> str:
     return f"; {key}: {value}" if value is not None else ""
 
@@ -148,7 +222,7 @@ def _detail(key: str, value: Any) -> str:
 def _extras(data: dict[str, Any], sep: str = " ") -> str:
     """Show the useful keys of `data` after the message."""
     parts = []
-    for key in ("param", "reason", "valid", "options", "min", "max"):
+    for key in ("param", "reason", "index", "type", "kind", "file", "valid", "options", "min", "max"):
         if key in data:
             parts.append(f"{key}: {_short(data[key])}")
     if not parts:

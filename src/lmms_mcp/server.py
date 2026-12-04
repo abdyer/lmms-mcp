@@ -1,5 +1,9 @@
 """The MCP server: stdio to the model's client, the control socket to LMMS.
 
+There is one tool for each control socket method, with the same name. A tool only
+changes units (beats and note names to ticks and MIDI numbers, and back), makes the
+error text, and gives the descriptions. All other logic is in LMMS.
+
 Never write to stdout here: stdout carries the MCP messages. Logs go to stderr.
 """
 
@@ -9,19 +13,42 @@ import logging
 import sys
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel, ConfigDict, Field
 
+from . import models
 from .errors import BridgeError
 from .link import LmmsLink
+from .units import to_key, to_ticks
 
-INSTRUCTIONS = (
-    "Controls a running LMMS (a music program) through its local control socket. "
-    "The user hears changes live, so make small edits."
-)
+INSTRUCTIONS = """\
+Controls a running LMMS (a music program) through its local control socket. \
+The user hears every change live, so make small edits and say what you changed.
+
+Units: positions and lengths are in beats. One beat is one quarter note (in 4/4 a bar \
+is 4 beats; get_project_summary gives beats_per_bar). Steps of 1/48 beat are allowed, \
+for example 0.25 for a sixteenth note. Note positions start at 0 at the clip start. \
+A pitch is a MIDI number or a note name: C4 = 60, F#3, Bb2. Note volume is 0 to 200 \
+(100 is normal) and pan is -100 (left) to 100 (right). There is no MIDI velocity.
+
+Objects: tracks, clips and knobs have a handle (for example "a91f:track:12") and a \
+path (for example tracks/"Bass", tracks/0/clips/2, tracks/"Bass"/knobs/"Volume"). \
+Every tool that takes an object accepts either. A handle is valid until the project \
+is replaced (New or Open) or the object is deleted or undone; then list again. \
+Paths with an index change when tracks or clips are added or removed.
+
+Normal order: get_project_summary, then list_tracks, list_clips, get_notes or \
+list_params, then edit. Call list_plugins before add_instrument_track, and \
+list_params before set_param. One edit call is one undo step. undo acts on the \
+shared LMMS undo history, which also holds the user's own edits. \
+add_instrument_track, remove_track and set_loop cannot be undone; ask the user \
+before you remove a track.
+"""
 
 
 @asynccontextmanager
@@ -43,6 +70,331 @@ async def call_lmms(ctx: Context[LmmsLink], method: str, params: Mapping[str, An
         return await link.call(method, params)
     except BridgeError as exc:
         raise ToolError(exc.text) from exc
+
+
+def ticks(beats: float, param: str) -> int:
+    try:
+        return to_ticks(beats, param)
+    except BridgeError as exc:
+        raise ToolError(exc.text) from exc
+
+
+def key(pitch: int | str, param: str) -> int:
+    try:
+        return to_key(pitch, param)
+    except BridgeError as exc:
+        raise ToolError(exc.text) from exc
+
+
+# ---------------------------------------------------------------------------
+# Annotations and argument types
+# ---------------------------------------------------------------------------
+
+READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+EDIT = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
+IDEMPOTENT_EDIT = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
+
+TrackArg = Annotated[
+    str,
+    Field(description='A track handle or path, for example tracks/"Bass" or tracks/0.'),
+]
+ClipArg = Annotated[
+    str,
+    Field(description='A MIDI clip handle or path, for example tracks/"Bass"/clips/0 (clips in timeline order).'),
+]
+Pitch = Annotated[
+    int | str,
+    Field(description="MIDI number 0-127 or note name, for example 60, C4, F#3 or Bb2 (C4 = 60)."),
+]
+
+
+class NoteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: Annotated[float, Field(ge=0, description="Beats from the clip start, for example 0 or 1.5.")]
+    length: Annotated[float, Field(gt=0, description="Length in beats, for example 0.25 for a sixteenth note.")]
+    pitch: Pitch
+    volume: Annotated[int, Field(ge=0, le=200, description="0-200, 100 is normal. Default 100.")] = 100
+    pan: Annotated[int, Field(ge=-100, le=100, description="-100 left to 100 right. Default 0.")] = 0
+
+
+class NoteSpot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: Annotated[float, Field(ge=0, description="Beats from the clip start of the note to remove, for example 2.")]
+    pitch: Pitch
+
+
+def notes_to_socket(notes: list[NoteIn], param: str) -> list[dict[str, int]]:
+    return [
+        {
+            "start": ticks(n.start, f"{param}[{i}].start"),
+            "length": ticks(n.length, f"{param}[{i}].length"),
+            "key": key(n.pitch, f"{param}[{i}].pitch"),
+            "volume": n.volume,
+            "pan": n.pan,
+        }
+        for i, n in enumerate(notes)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Read tools
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool(annotations=READ)
+async def get_project_summary(ctx: Context[LmmsLink]) -> models.ProjectSummary:
+    """Get the project: file, tempo, time signature, beats per bar, length, transport, loop and tracks.
+
+    Call this first. Positions and lengths are in beats (one beat = one quarter note).
+    """
+    return models.ProjectSummary.from_socket(await call_lmms(ctx, "get_project_summary"))
+
+
+@mcp.tool(annotations=READ)
+async def list_tracks(
+    ctx: Context[LmmsLink],
+    track: Annotated[
+        str | None, Field(description='Optional track handle or path, for example tracks/"Bass". Omit for all.')
+    ] = None,
+) -> models.TrackList:
+    """List the tracks in Song Editor order: mute, solo, clip count, and instrument, volume and pan.
+
+    To change mute, solo, volume or pan, use list_params and set_param on the track.
+    """
+    params = {"track": track} if track is not None else {}
+    return models.TrackList.model_validate(await call_lmms(ctx, "list_tracks", params))
+
+
+@mcp.tool(annotations=READ)
+async def list_clips(ctx: Context[LmmsLink], track: TrackArg) -> models.ClipList:
+    """List the clips of a track in timeline order. Start and length are in beats from the song start."""
+    return models.ClipList.from_socket(await call_lmms(ctx, "list_clips", {"track": track}))
+
+
+@mcp.tool(annotations=READ)
+async def get_notes(ctx: Context[LmmsLink], clip: ClipArg) -> models.Notes:
+    """Get the notes of a MIDI clip, sorted by start, then pitch. Call this before set_notes.
+
+    Note start is in beats from the clip start; length is in beats.
+    """
+    return models.Notes.from_socket(await call_lmms(ctx, "get_notes", {"clip": clip}))
+
+
+@mcp.tool(annotations=READ)
+async def list_plugins(ctx: Context[LmmsLink]) -> models.PluginList:
+    """List the instrument plugins that can load. Give a plugin `name` to add_instrument_track.
+
+    A plugin with needs_file=true makes no sound until the user loads a file in it.
+    """
+    return models.PluginList.model_validate(await call_lmms(ctx, "list_plugins"))
+
+
+@mcp.tool(annotations=READ)
+async def list_params(
+    ctx: Context[LmmsLink],
+    target: Annotated[
+        str,
+        Field(
+            description='A track (for example tracks/"Bass") gives its own knobs and the groups below it. '
+            'A group path (for example tracks/"Bass"/knobs/"Envelopes") gives every knob in it.'
+        ),
+    ],
+) -> models.ParamList:
+    """List knobs (parameters) with range, value and display value. Call this before set_param.
+
+    Start with a track. For a large plugin, then list one group path from `groups`.
+    """
+    return models.ParamList.model_validate(await call_lmms(ctx, "list_params", {"target": target}))
+
+
+# ---------------------------------------------------------------------------
+# Edit tools
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool(annotations=EDIT)
+async def add_instrument_track(
+    ctx: Context[LmmsLink],
+    plugin: Annotated[
+        str, Field(description="A plugin name or display name from list_plugins, for example tripleoscillator.")
+    ],
+    name: Annotated[str | None, Field(description="Optional track name. Default: the plugin's display name.")] = None,
+) -> models.Track:
+    """Add an instrument track at the end of the Song Editor. Call list_plugins first.
+
+    This cannot be undone with undo.
+    """
+    params = {"plugin": plugin}
+    if name is not None:
+        params["name"] = name
+    return models.Track.model_validate(await call_lmms(ctx, "add_instrument_track", params))
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def remove_track(ctx: Context[LmmsLink], track: TrackArg) -> models.Removed:
+    """Remove an instrument track and all its clips. Ask the user to confirm first.
+
+    This cannot be undone. The index paths of later tracks move down by one.
+    """
+    return models.Removed.model_validate(await call_lmms(ctx, "remove_track", {"track": track}))
+
+
+@mcp.tool(annotations=EDIT)
+async def add_midi_clip(
+    ctx: Context[LmmsLink],
+    track: TrackArg,
+    start: Annotated[float, Field(ge=0, description="Beats from the song start, for example 16 for bar 5 in 4/4.")],
+    length: Annotated[
+        float | None,
+        Field(gt=0, description="Optional length in beats, for example 8. Omit to grow by whole bars to fit."),
+    ] = None,
+) -> models.Clip:
+    """Add an empty MIDI clip to an instrument track, then add notes with set_notes. One undo step."""
+    params: dict[str, Any] = {"track": track, "start": ticks(start, "start")}
+    if length is not None:
+        params["length"] = ticks(length, "length")
+    return models.Clip.from_socket(await call_lmms(ctx, "add_midi_clip", params))
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def set_notes(
+    ctx: Context[LmmsLink],
+    clip: ClipArg,
+    replace: Annotated[
+        list[NoteIn] | None,
+        Field(description="All the notes of the clip; every other note goes. [] clears the clip."),
+    ] = None,
+    add: Annotated[
+        list[NoteIn] | None,
+        Field(description='Notes to add, for example [{"start": 0, "length": 1, "pitch": "C4"}]. Not with replace.'),
+    ] = None,
+    remove: Annotated[
+        list[NoteSpot] | None,
+        Field(description='Notes to remove by start and pitch, for example [{"start": 0, "pitch": 60}]. Not with replace.'),
+    ] = None,
+) -> models.NotesChanged:
+    """Change the notes of a MIDI clip: give `replace`, or `add` and/or `remove`. One undo step.
+
+    Removes happen before adds, so to move or resize a note, remove it and add it in one call.
+    If one entry is wrong, nothing changes.
+    """
+    params: dict[str, Any] = {"clip": clip}
+    if replace is not None:
+        params["replace"] = notes_to_socket(replace, "replace")
+    if add is not None:
+        params["add"] = notes_to_socket(add, "add")
+    if remove is not None:
+        params["remove"] = [
+            {"start": ticks(s.start, f"remove[{i}].start"), "key": key(s.pitch, f"remove[{i}].pitch")}
+            for i, s in enumerate(remove)
+        ]
+    return models.NotesChanged.from_socket(await call_lmms(ctx, "set_notes", params))
+
+
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def set_param(
+    ctx: Context[LmmsLink],
+    knob: Annotated[
+        str, Field(description='A knob handle or path from list_params, for example tracks/"Bass"/knobs/"Volume".')
+    ],
+    value: Annotated[
+        bool | int | float | str,
+        Field(description="A number from min to max, true or false for a bool, or an option index or label for a combo."),
+    ],
+) -> models.Knob:
+    """Set one knob to a value in its own units (see min, max and options from list_params). One undo step.
+
+    A value out of range is an error; it is not clamped.
+    """
+    return models.Knob.model_validate(await call_lmms(ctx, "set_param", {"knob": knob, "value": value}))
+
+
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def set_tempo(
+    ctx: Context[LmmsLink],
+    bpm: Annotated[int, Field(description="Beats per minute, a whole number from 10 to 999, for example 120.")],
+) -> models.Tempo:
+    """Set the song tempo. One undo step."""
+    return models.Tempo.model_validate(await call_lmms(ctx, "set_tempo", {"bpm": bpm}))
+
+
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def transport(
+    ctx: Context[LmmsLink],
+    action: Annotated[
+        Literal["play", "pause", "stop", "seek"],
+        Field(description="play (or resume), pause, stop, or seek to a position."),
+    ],
+    position: Annotated[
+        float | None,
+        Field(ge=0, description="Beats from the song start, for example 16. Required for seek; play seeks first."),
+    ] = None,
+) -> models.Transport:
+    """Play, pause, stop or seek the Song Editor. The same action twice has no extra effect. No undo step."""
+    params: dict[str, Any] = {"action": action}
+    if position is not None:
+        params["position"] = ticks(position, "position")
+    return models.Transport.from_socket(await call_lmms(ctx, "transport", params))
+
+
+@mcp.tool(annotations=EDIT)
+async def set_loop(
+    ctx: Context[LmmsLink],
+    enabled: Annotated[bool | None, Field(description="true turns the loop on, false turns it off.")] = None,
+    begin: Annotated[float | None, Field(ge=0, description="Loop start in beats from the song start, for example 0.")] = None,
+    end: Annotated[float | None, Field(ge=0, description="Loop end in beats, after begin, for example 16.")] = None,
+) -> models.Loop:
+    """Change the Song Editor loop. Give at least one argument. This cannot be undone with undo."""
+    params: dict[str, Any] = {}
+    if enabled is not None:
+        params["enabled"] = enabled
+    if begin is not None:
+        params["begin"] = ticks(begin, "begin")
+    if end is not None:
+        params["end"] = ticks(end, "end")
+    return models.Loop.from_socket(await call_lmms(ctx, "set_loop", params))
+
+
+@mcp.tool(annotations=EDIT)
+async def undo(ctx: Context[LmmsLink]) -> models.Undone:
+    """Undo the most recent change in LMMS, like Edit > Undo. It can be the user's own edit.
+
+    List again to see the result.
+    """
+    await call_lmms(ctx, "undo")
+    return models.Undone()
+
+
+@mcp.tool(annotations=EDIT)
+async def redo(ctx: Context[LmmsLink]) -> models.Redone:
+    """Redo the most recently undone change in LMMS, like Edit > Redo. List again to see the result."""
+    await call_lmms(ctx, "redo")
+    return models.Redone()
+
+
+@mcp.tool(annotations=EDIT)
+async def save_project(
+    ctx: Context[LmmsLink],
+    path: Annotated[
+        str | None,
+        Field(description="Optional absolute path ending in .mmp or .mmpz, for Save As. Omit to save to the current file."),
+    ] = None,
+    overwrite: Annotated[
+        bool, Field(description="true replaces an existing file that is not the current project file.")
+    ] = False,
+) -> models.Saved:
+    """Save the project, like File > Save, or like Save As when you give `path`. It never opens a dialog."""
+    params: dict[str, Any] = {}
+    if path is not None:
+        params["path"] = path
+    if overwrite:
+        params["overwrite"] = True
+    return models.Saved.model_validate(await call_lmms(ctx, "save_project", params))
 
 
 def main() -> None:

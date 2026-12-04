@@ -1,0 +1,318 @@
+"""The tools: each one sends the correct method and params, and changes the units both ways.
+
+The tools run in the real server, through the in-memory client, on a fake connection.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import pytest
+from mcp import Client
+
+from fake_lmms import FakeConnection, FakeError
+from lmms_mcp import server as bridge
+from lmms_mcp.link import LmmsLink
+from lmms_mcp.units import note_name, to_key, to_ticks
+
+pytestmark = pytest.mark.anyio
+
+TRACK = {"handle": "g:track:1", "path": 'tracks/"Bass"'}
+CLIP = {"handle": "g:clip:2", "path": 'tracks/"Bass"/clips/0'}
+TRANSPORT = {"state": "playing", "mode": "song", "position": 768}
+LOOP = {"enabled": True, "begin": 0, "end": 768}
+KNOB = {
+    "handle": "g:knob:3", "path": 'tracks/"Bass"/knobs/"Volume"', "name": "Volume", "type": "float",
+    "min": 0, "max": 200, "step": 0.1, "value": 80, "default": 100, "display": "80%",
+    "log_scale": False, "automated": False, "controlled": False,
+}
+TRACK_ENTRY = {
+    **TRACK, "index": 0, "type": "instrument", "name": "Bass", "muted": False, "solo": False, "clip_count": 1,
+    "instrument": {"name": "tripleoscillator", "display_name": "TripleOscillator"},
+    "volume": 100, "pan": 0, "mixer_channel": 0,
+}
+CLIP_ENTRY = {**CLIP, "index": 0, "kind": "midi", "name": "", "start": 192, "length": 384, "muted": False, "note_count": 2}
+
+# A socket result of each method, in ticks
+RESULTS: dict[str, Any] = {
+    "get_project_summary": {
+        "gen": "g", "file": None, "modified": True, "tempo": 120,
+        "time_signature": {"numerator": 7, "denominator": 8}, "ticks_per_bar": 168, "beats_per_bar": 3.5,
+        "length": 1344, "transport": TRANSPORT, "loop": LOOP,
+        "tracks": [{**TRACK, "type": "instrument", "name": "Bass"}],
+    },
+    "list_tracks": {"tracks": [TRACK_ENTRY, {**TRACK_ENTRY, "type": "sample", "instrument": None}]},
+    "list_clips": {"track": TRACK, "clips": [CLIP_ENTRY]},
+    "get_notes": {
+        "clip": {**CLIP, "start": 192, "length": 384},
+        "notes": [
+            {"start": 0, "length": 12, "key": 60, "volume": 100, "pan": 0},
+            {"start": 24, "length": 48, "key": 63, "volume": 150, "pan": -20, "step": True},
+        ],
+    },
+    "list_plugins": {"plugins": [{
+        "name": "tripleoscillator", "display_name": "TripleOscillator", "description": "Three oscillators",
+        "needs_file": False, "file_types": [],
+    }]},
+    "list_params": {"target": TRACK, "knobs": [KNOB], "groups": [{"path": 'tracks/"Bass"/knobs/"Env"', "name": "Env", "count": 9}]},
+    "add_instrument_track": TRACK_ENTRY,
+    "remove_track": {"removed": {**TRACK, "name": "Bass"}},
+    "add_midi_clip": CLIP_ENTRY,
+    "set_notes": {"clip": {**CLIP, "start": 192, "length": 384}, "added": 1, "removed": 1, "note_count": 2},
+    "set_param": {**KNOB, "value": 50, "display": "50%"},
+    "set_tempo": {"tempo": 128},
+    "transport": TRANSPORT,
+    "set_loop": LOOP,
+    "undo": {},
+    "redo": {},
+    "save_project": {"file": "/music/song.mmpz", "modified": False},
+}
+
+# Each tool, its arguments, and the params that the socket must get
+CALLS = [
+    ("get_project_summary", {}, {}),
+    ("list_tracks", {}, {}),
+    ("list_tracks", {"track": "tracks/0"}, {"track": "tracks/0"}),
+    ("list_clips", {"track": "tracks/0"}, {"track": "tracks/0"}),
+    ("get_notes", {"clip": "g:clip:2"}, {"clip": "g:clip:2"}),
+    ("list_plugins", {}, {}),
+    ("list_params", {"target": 'tracks/"Bass"'}, {"target": 'tracks/"Bass"'}),
+    ("add_instrument_track", {"plugin": "tripleoscillator"}, {"plugin": "tripleoscillator"}),
+    ("add_instrument_track", {"plugin": "Kicker", "name": "Kick"}, {"plugin": "Kicker", "name": "Kick"}),
+    ("remove_track", {"track": "g:track:1"}, {"track": "g:track:1"}),
+    ("add_midi_clip", {"track": "tracks/0", "start": 4}, {"track": "tracks/0", "start": 192}),
+    ("add_midi_clip", {"track": "tracks/0", "start": 0.5, "length": 8}, {"track": "tracks/0", "start": 24, "length": 384}),
+    (
+        "set_notes",
+        {"clip": "c", "replace": [{"start": 0.25, "length": 1, "pitch": "C4"}, {"start": 1, "length": 0.5, "pitch": 64, "volume": 150, "pan": -30}]},
+        {"clip": "c", "replace": [
+            {"start": 12, "length": 48, "key": 60, "volume": 100, "pan": 0},
+            {"start": 48, "length": 24, "key": 64, "volume": 150, "pan": -30},
+        ]},
+    ),
+    ("set_notes", {"clip": "c", "replace": []}, {"clip": "c", "replace": []}),
+    (
+        "set_notes",
+        {"clip": "c", "add": [{"start": 2, "length": 1, "pitch": "Bb2"}], "remove": [{"start": 0, "pitch": "F#3"}]},
+        {"clip": "c", "add": [{"start": 96, "length": 48, "key": 46, "volume": 100, "pan": 0}], "remove": [{"start": 0, "key": 54}]},
+    ),
+    ("set_param", {"knob": "k", "value": 0.5}, {"knob": "k", "value": 0.5}),
+    ("set_param", {"knob": "k", "value": 3}, {"knob": "k", "value": 3}),
+    ("set_param", {"knob": "k", "value": True}, {"knob": "k", "value": True}),
+    ("set_param", {"knob": "k", "value": "Sine"}, {"knob": "k", "value": "Sine"}),
+    ("set_tempo", {"bpm": 128}, {"bpm": 128}),
+    ("transport", {"action": "pause"}, {"action": "pause"}),
+    ("transport", {"action": "seek", "position": 16}, {"action": "seek", "position": 768}),
+    ("set_loop", {"enabled": True}, {"enabled": True}),
+    ("set_loop", {"begin": 0, "end": 16}, {"begin": 0, "end": 768}),
+    ("undo", {}, {}),
+    ("redo", {}, {}),
+    ("save_project", {}, {}),
+    ("save_project", {"path": "/music/a.mmp", "overwrite": True}, {"path": "/music/a.mmp", "overwrite": True}),
+]
+
+
+@pytest.fixture
+def client_for(monkeypatch: pytest.MonkeyPatch, fake_link: LmmsLink):
+    """The real server, with its link replaced by `fake_link`."""
+
+    @asynccontextmanager
+    async def connect() -> AsyncIterator[Client]:
+        monkeypatch.setattr(bridge, "LmmsLink", lambda: fake_link)
+        async with Client(bridge.mcp, raise_exceptions=True) as client:
+            yield client
+
+    return connect
+
+
+def socket_results(method: str, params: dict[str, Any]) -> Any:
+    return RESULTS[method]
+
+
+async def test_every_method_has_one_tool(client_for):
+    async with client_for() as client:
+        names = {t.name for t in (await client.list_tools()).tools}
+    assert names == set(RESULTS)
+    assert {c[0] for c in CALLS} == names
+
+
+@pytest.mark.parametrize(("tool", "arguments", "params"), CALLS, ids=[f"{c[0]}-{i}" for i, c in enumerate(CALLS)])
+async def test_a_tool_sends_its_method_and_params(client_for, fake: FakeConnection, tool, arguments, params):
+    fake.handler = socket_results
+    async with client_for() as client:
+        result = await client.call_tool(tool, arguments)
+    assert not result.is_error, result.content[0].text
+    sent = fake.sent[-1]
+    assert sent["method"] == tool
+    assert sent["params"] == params
+    assert result.structured_content is not None
+
+
+async def call(client_for, fake: FakeConnection, tool: str, arguments: dict[str, Any] | None = None) -> Any:
+    fake.handler = socket_results
+    async with client_for() as client:
+        result = await client.call_tool(tool, arguments or {})
+    assert not result.is_error, result.content[0].text
+    return result.structured_content
+
+
+async def test_the_summary_gives_beats(client_for, fake):
+    s = await call(client_for, fake, "get_project_summary")
+    assert s["beats_per_bar"] == 3.5
+    assert s["length"] == 28  # 1344 ticks
+    assert s["transport"]["position"] == 16
+    assert s["loop"] == {"enabled": True, "begin": 0, "end": 16}
+    assert "ticks_per_bar" not in s
+
+
+async def test_clips_give_beats(client_for, fake):
+    c = await call(client_for, fake, "list_clips", {"track": "tracks/0"})
+    assert (c["clips"][0]["start"], c["clips"][0]["length"]) == (4, 8)
+
+
+async def test_notes_give_beats_and_note_names(client_for, fake):
+    n = await call(client_for, fake, "get_notes", {"clip": "c"})
+    assert n["clip"]["start"] == 4
+    first, second = n["notes"]
+    assert first == {"start": 0, "length": 0.25, "pitch": 60, "pitch_name": "C4", "volume": 100, "pan": 0, "step": False}
+    assert second["pitch_name"] == "D#4"
+    assert (second["start"], second["length"], second["volume"], second["pan"], second["step"]) == (0.5, 1, 150, -20, True)
+
+
+async def test_a_non_instrument_track_has_no_instrument(client_for, fake):
+    t = await call(client_for, fake, "list_tracks")
+    assert t["tracks"][1]["instrument"] is None
+
+
+async def test_undo_gives_a_result(client_for, fake):
+    assert await call(client_for, fake, "undo") == {"undone": True}
+
+
+async def test_a_new_key_from_lmms_reaches_the_model(client_for, fake):
+    fake.handler = lambda m, p: {"tempo": 128, "new_in_v2": "x"}
+    async with client_for() as client:
+        result = await client.call_tool("set_tempo", {"bpm": 128})
+    assert result.structured_content == {"tempo": 128, "new_in_v2": "x"}
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "text"),
+    [
+        ("add_midi_clip", {"track": "t", "start": 0.01}, "Param 'start' is 0.01 beats, which is not on the grid"),
+        ("transport", {"action": "seek", "position": 0.3}, "Param 'position'"),
+        ("set_notes", {"clip": "c", "add": [{"start": 0, "length": 1, "pitch": "H4"}]}, "Param 'add[0].pitch' is 'H4', which is not a note name"),
+        ("set_notes", {"clip": "c", "add": [{"start": 0, "length": 1, "pitch": 128}]}, "from 0 (C-1) to 127 (G9)"),
+        ("set_notes", {"clip": "c", "remove": [{"start": 0.1, "pitch": 60}]}, "Param 'remove[0].start'"),
+    ],
+)
+async def test_a_bad_value_is_a_tool_error_and_sends_nothing(client_for, fake, tool, arguments, text):
+    async with client_for() as client:
+        result = await client.call_tool(tool, arguments)
+    assert result.is_error
+    assert text in result.content[0].text
+    assert "Nothing changed" in result.content[0].text
+    assert [m for m in fake.methods_called() if m != "hello"] == []
+
+
+async def test_an_argument_out_of_range_is_refused_by_the_schema(client_for, fake):
+    async with client_for() as client:
+        result = await client.call_tool("set_notes", {"clip": "c", "add": [{"start": 0, "length": 1, "pitch": 60, "volume": 201}]})
+    assert result.is_error
+    assert fake.sent == []
+
+
+async def test_a_socket_error_reaches_the_model_in_beats(client_for, fake):
+    fake.script = [FakeError(-32602, "remove[0]: no note has start 96 and key 61.",
+                             {"reason": "note_not_found", "param": "remove", "index": 0, "start": 96, "key": 61})]
+    async with client_for() as client:
+        result = await client.call_tool("set_notes", {"clip": "c", "remove": [{"start": 2, "pitch": "C#4"}]})
+    assert result.is_error
+    assert "remove[0]: this clip has no note at beat 2 with pitch 61 (C#4)" in result.content[0].text
+
+
+# ---------------------------------------------------------------------------
+# Units
+# ---------------------------------------------------------------------------
+
+
+def test_beats_to_ticks():
+    assert to_ticks(1, "x") == 48
+    assert to_ticks(0.25, "x") == 12
+    assert to_ticks(1 / 48, "x") == 1
+    assert to_ticks((1 / 48) * 7, "x") == 7  # Float error is allowed
+    assert to_ticks(1 / 3, "x") == 16  # A triplet eighth note is on the grid
+
+
+def test_note_names():
+    assert to_key("C4") == 60
+    assert to_key("c4") == 60
+    assert to_key("A4") == 69
+    assert to_key("F#3") == 54
+    assert to_key("Bb2") == 46
+    assert to_key("C-1") == 0
+    assert to_key("G9") == 127
+    assert to_key("60") == 60
+    assert to_key(127) == 127
+    for key in range(128):
+        assert to_key(note_name(key)) == key
+
+
+# ---------------------------------------------------------------------------
+# Metadata
+# ---------------------------------------------------------------------------
+
+
+async def tools():
+    async with Client(bridge.mcp, raise_exceptions=True) as client:
+        return (await client.list_tools()).tools, client.instructions
+
+
+async def test_descriptions_are_short_and_every_argument_has_one():
+    listed, _ = await tools()
+    for tool in listed:
+        assert tool.description and len(tool.description) < 1000, tool.name
+        schema = tool.input_schema
+        for name, prop in schema.get("properties", {}).items():
+            assert prop.get("description"), f"{tool.name}.{name}"
+        for model, definition in schema.get("$defs", {}).items():
+            for name, prop in definition.get("properties", {}).items():
+                assert prop.get("description"), f"{tool.name}.{model}.{name}"
+
+
+async def test_every_tool_has_annotations_and_an_output_schema():
+    listed, _ = await tools()
+    by_name = {t.name: t for t in listed}
+    for tool in listed:
+        assert tool.annotations is not None, tool.name
+        assert tool.annotations.open_world_hint is False
+        assert tool.output_schema is not None, tool.name
+    for name in ("get_project_summary", "list_tracks", "list_clips", "get_notes", "list_plugins", "list_params"):
+        assert by_name[name].annotations.read_only_hint is True
+    for name in ("remove_track", "set_notes"):
+        assert by_name[name].annotations.destructive_hint is True
+    for name in ("set_param", "set_tempo", "transport"):
+        assert by_name[name].annotations.idempotent_hint is True
+
+
+async def test_descriptions_state_what_cannot_be_undone():
+    listed, _ = await tools()
+    by_name = {t.name: t.description for t in listed}
+    for name in ("add_instrument_track", "remove_track", "set_loop"):
+        assert "cannot be undone" in by_name[name]
+    assert "confirm" in by_name["remove_track"]
+    assert "user's own edit" in by_name["undo"]
+
+
+async def test_the_primer_is_there_and_short():
+    _, instructions = await tools()
+    assert instructions == bridge.INSTRUCTIONS
+    assert len(instructions) < 2000
+    for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo"):
+        assert word in instructions
+
+
+def test_results_serialize():
+    json.dumps(RESULTS)

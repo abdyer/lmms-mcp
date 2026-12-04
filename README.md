@@ -1,37 +1,69 @@
 # lmms-mcp
 
 An MCP server that lets an MCP client (for example Claude Code) control a running
-[LMMS](https://lmms.io) through the LMMS local control socket.
+[LMMS](https://lmms.io) through the LMMS local control socket. You hear each change
+live: the model can add instrument tracks, write MIDI clips, turn knobs, change the
+tempo, play and loop the song, undo, and save.
 
 **Status: work in progress.** The control socket is not in LMMS yet. It is proposed in a
-pull request to LMMS/lmms. This repo now has the connection layer only; the tools come
-next.
+pull request to LMMS/lmms. Until it is merged, build LMMS from the `control-socket`
+branch of [abdyer/lmms](https://github.com/abdyer/lmms).
+
+## Install
+
+1. Install [uv](https://docs.astral.sh/uv/).
+2. Add the bridge to Claude Code:
+
+   ```bash
+   claude mcp add --transport stdio --scope user lmms -- uvx --from git+https://github.com/abdyer/lmms-mcp@v0.1.0 lmms-mcp
+   ```
+
+   Other MCP clients: run the command after `--` as a stdio server.
+3. Start LMMS with the control socket on:
+
+   ```bash
+   lmms --control-socket
+   ```
+
+   Or turn on the control socket in LMMS Settings, then restart LMMS.
+
+You can start LMMS before or after the MCP client.
 
 ## How it connects
 
-1. Start LMMS with `--control-socket` (or turn the control socket on in Settings).
-2. LMMS writes a connection file, `<name>.json`, in a per-user runtime folder:
+1. When the control socket is on, LMMS writes a connection file, `<name>.json`, in a
+   per-user runtime folder:
    - macOS: `$TMPDIR/lmms/`
    - Linux: `$XDG_RUNTIME_DIR/lmms/` (or `$TMPDIR` or `/tmp`, then `lmms-<uid>/`)
    - Windows: `%LOCALAPPDATA%\LMMS\run\`
-3. The bridge reads that file to get the socket address and the token. The default
+2. The bridge reads that file to get the socket address and the token. The default
    name is `control`. If LMMS uses `--control-socket=<name>`, set `LMMS_CONTROL=<name>`
    for the bridge.
 
-The bridge connects on the first tool call, not at start-up, so you can start LMMS
-before or after the MCP client. After LMMS restarts, the next call connects again.
+The bridge connects on the first tool call, not at start-up. After LMMS restarts, the
+next call connects again.
 
-## Run it
+## Tools
 
-```bash
-uvx --from git+https://github.com/abdyer/lmms-mcp lmms-mcp
-```
+There is one tool for each control socket method:
 
-Add it to Claude Code:
+| Read | Edit |
+|---|---|
+| `get_project_summary` | `add_instrument_track`, `remove_track` |
+| `list_tracks` | `add_midi_clip`, `set_notes` |
+| `list_clips` | `set_param` |
+| `get_notes` | `set_tempo`, `transport`, `set_loop` |
+| `list_plugins` | `undo`, `redo` |
+| `list_params` | `save_project` |
 
-```bash
-claude mcp add --transport stdio --scope user lmms -- uvx --from git+https://github.com/abdyer/lmms-mcp lmms-mcp
-```
+- Positions and lengths are in **beats**, where one beat is one quarter note. In 4/4 a
+  bar is 4 beats. Steps of 1/48 beat are allowed.
+- A pitch is a MIDI number or a note name: `C4` is 60, `F#3`, `Bb2`.
+- Note volume is 0 to 200 (100 is normal), and pan is -100 (left) to 100 (right).
+- Tracks, clips and knobs have a handle and a path, for example `tracks/"Bass"/knobs/"Volume"`.
+  Each tool that takes an object accepts either.
+- One edit call is one undo step. `undo` acts on the LMMS undo history, which also has
+  your own edits. `add_instrument_track`, `remove_track` and `set_loop` cannot be undone.
 
 ## Develop
 
@@ -41,7 +73,7 @@ uv run pytest
 
 The tests use a fake LMMS server. They do not need LMMS.
 
-**Windows:** tested against a fake named pipe server only.
+**Windows:** tested against a fake pipe server only.
 
 ## License
 
