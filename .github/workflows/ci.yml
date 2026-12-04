@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.13"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Check that uv.lock is current
+        run: uv lock --check
+      - name: Tests
+        run: uv run --locked --python ${{ matrix.python }} pytest -v
+      - name: Start the built package with uvx
+        # The server must start, then stop with status 0 at the end of stdin
+        run: uvx --python ${{ matrix.python }} --from . lmms-mcp < /dev/null
