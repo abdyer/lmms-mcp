@@ -14,8 +14,10 @@ from .errors import BridgeError
 
 TICKS_PER_BEAT = 48
 
-# The smallest step in beats is 1/48. Allow for float error in a value like 0.1 + 0.2.
-_TOLERANCE = 1e-6
+# The smallest step in beats is 1/48. A typed value such as 5.8333 is rounded: with
+# 4 decimals it is at most 0.0024 tick from the grid. Accept up to 0.01 tick. This is
+# much less than half a tick, so two grid points cannot both match.
+_TOLERANCE = 0.01
 
 _NOTE_NAME = re.compile(r"^\s*([A-Ga-g])([#♯b♭]?)\s*(-?\d+)\s*$")
 _SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -36,9 +38,20 @@ def to_ticks(beats: float, param: str) -> int:
     if abs(ticks - whole) > _TOLERANCE:
         raise BadValue(
             f"Param '{param}' is {beats:g} beats, which is not on the grid. "
-            f"Use a multiple of 1/48 beat, for example {whole / TICKS_PER_BEAT:g}. Nothing changed."
+            f"Use a multiple of 1/48 beat, for example {_grid_text(whole)}. Nothing changed."
         )
     return whole
+
+
+def _grid_text(ticks: int) -> str:
+    """A grid point as beats with 4 decimals, which to_ticks accepts, then as beats plus 48ths."""
+    text = f"{ticks / TICKS_PER_BEAT:.4f}".rstrip("0").rstrip(".")
+    whole_beats, rest = divmod(ticks, TICKS_PER_BEAT)
+    if rest == 0 or ticks < 0:
+        return text
+    if whole_beats == 0:
+        return f"{text} ({rest}/{TICKS_PER_BEAT} beat)"
+    return f"{text} ({whole_beats} + {rest}/{TICKS_PER_BEAT} beats)"
 
 
 def to_beats(ticks: float) -> float:

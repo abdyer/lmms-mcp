@@ -57,7 +57,8 @@ There is one tool for each control socket method:
 | `list_params` | `save_project` |
 
 - Positions and lengths are in **beats**, where one beat is one quarter note. In 4/4 a
-  bar is 4 beats. Steps of 1/48 beat are allowed.
+  bar is 4 beats. Steps of 1/48 beat are allowed. A value with 4 or more decimals, such as
+  `5.8333`, goes to the nearest step.
 - A pitch is a MIDI number or a note name: `C4` is 60, `F#3`, `Bb2`.
 - Note volume is 0 to 200 (100 is normal), and pan is -100 (left) to 100 (right).
 - Tracks, clips and knobs have a handle and a path, for example `tracks/"Bass"/knobs/"Volume"`.

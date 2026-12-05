@@ -32,7 +32,8 @@ The user hears every change live, so make small edits and say what you changed.
 
 Units: positions and lengths are in beats. One beat is one quarter note (in 4/4 a bar \
 is 4 beats; get_project_summary gives beats_per_bar). Steps of 1/48 beat are allowed, \
-for example 0.25 for a sixteenth note. Note positions start at 0 at the clip start. \
+for example 0.25 for a sixteenth note or 0.3333 for a triplet eighth note. A value \
+with 4 or more decimals, such as 5.8333, goes to the nearest step. Note positions start at 0 at the clip start. \
 A pitch is a MIDI number or a note name: C4 = 60, F#3, Bb2. Note volume is 0 to 200 \
 (100 is normal) and pan is -100 (left) to 100 (right). There is no MIDI velocity.
 

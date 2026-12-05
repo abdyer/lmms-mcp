@@ -6,6 +6,7 @@ The tools run in the real server, through the in-memory client, on a fake connec
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -16,7 +17,7 @@ from mcp import Client
 from fake_lmms import FakeConnection, FakeError
 from lmms_mcp import server as bridge
 from lmms_mcp.link import LmmsLink
-from lmms_mcp.units import note_name, to_key, to_ticks
+from lmms_mcp.units import BadValue, note_name, to_key, to_ticks
 
 pytestmark = pytest.mark.anyio
 
@@ -244,6 +245,39 @@ def test_beats_to_ticks():
     assert to_ticks(1 / 48, "x") == 1
     assert to_ticks((1 / 48) * 7, "x") == 7  # Float error is allowed
     assert to_ticks(1 / 3, "x") == 16  # A triplet eighth note is on the grid
+
+
+@pytest.mark.parametrize(
+    ("beats", "ticks"),
+    [(5.8333, 280), (5.83333, 280), (0.5833, 28), (0.3333, 16), (0.6667, 32), (1000.8333, 48040), (-0.5833, -28)],
+)
+def test_a_typed_value_with_4_or_more_decimals_is_on_the_grid(beats, ticks):
+    assert to_ticks(beats, "x") == ticks
+
+
+@pytest.mark.parametrize("beats", [5.83, 5.833, 0.01, 0.3, 1 / 96, 1.99])
+def test_a_value_off_the_grid_is_refused(beats):
+    with pytest.raises(BadValue, match="not on the grid"):
+        to_ticks(beats, "x")
+
+
+@pytest.mark.parametrize("beats", [5.83, 5.833, 0.01, 0.3, 0.5, 1.99])
+def test_the_suggestion_in_the_error_is_accepted(beats):
+    try:
+        to_ticks(beats, "x")
+        return
+    except BadValue as exc:
+        match = re.search(r"for example (-?[0-9.]+)", exc.text)
+    assert match is not None
+    suggestion = float(match.group(1))
+    assert abs(suggestion - beats) <= 1 / 96
+    to_ticks(suggestion, "x")
+
+
+def test_the_suggestion_shows_beats_and_48ths():
+    with pytest.raises(BadValue) as info:
+        to_ticks(5.83, "start")
+    assert "for example 5.8333 (5 + 40/48 beats)" in info.value.text
 
 
 def test_note_names():
