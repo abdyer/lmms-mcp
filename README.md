@@ -15,7 +15,7 @@ branch of [abdyer/lmms](https://github.com/abdyer/lmms).
 2. Add the bridge to Claude Code:
 
    ```bash
-   claude mcp add --transport stdio --scope user lmms -- uvx --from git+https://github.com/abdyer/lmms-mcp@v0.1.0 lmms-mcp
+   claude mcp add --transport stdio --scope user lmms -- uvx --from git+https://github.com/abdyer/lmms-mcp@v0.2.0 lmms-mcp
    ```
 
    Other MCP clients: run the command after `--` as a stdio server.

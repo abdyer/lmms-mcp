@@ -1,6 +1,6 @@
 [project]
 name = "lmms-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "An MCP server that controls a running LMMS through its local control socket"
 readme = "README.md"
 license = "MIT"
