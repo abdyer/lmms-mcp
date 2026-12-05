@@ -46,6 +46,10 @@ When names repeat at one level of a knob path, each one has #<n> after the name,
 from 0: "Cutoff frequency"#1. Use the paths that list_params gives. \
 Track names can repeat: then use the handle or the index path.
 
+Files: to play a sample, call find_files, then add_instrument_track with a plugin \
+whose needs_file is true (it is silent until a file is loaded), then load_file. \
+load_file never changes the plugin: the file type must be in its file_types.
+
 Normal order: get_project_summary, then list_tracks, list_clips, get_notes or \
 list_params, then edit. Call list_plugins before add_instrument_track, and \
 list_params before set_param. One edit call is one undo step. undo acts on the \
@@ -196,7 +200,8 @@ async def get_notes(ctx: Context[LmmsLink], clip: ClipArg) -> models.Notes:
 async def list_plugins(ctx: Context[LmmsLink]) -> models.PluginList:
     """List the instrument plugins that can load. Give a plugin `name` to add_instrument_track.
 
-    A plugin with needs_file=true makes no sound until the user loads a file in it.
+    A plugin with needs_file=true makes no sound until a file is loaded with load_file.
+    file_types lists the extensions that load_file accepts for the plugin.
     """
     return models.PluginList.model_validate(await call_lmms(ctx, "list_plugins"))
 
@@ -217,6 +222,40 @@ async def list_params(
     Start with a track. For a large plugin, then list one group path from `groups`.
     """
     return models.ParamList.model_validate(await call_lmms(ctx, "list_params", {"target": target}))
+
+
+@mcp.tool(annotations=READ)
+async def find_files(
+    ctx: Context[LmmsLink],
+    query: Annotated[
+        str | None,
+        Field(description="Optional words, for example \"kick 808\". Every word must be in the path; case is ignored."),
+    ] = None,
+    plugin: Annotated[
+        str | None,
+        Field(description="Optional plugin name, for example sf2player: only the files it loads. Not with extensions."),
+    ] = None,
+    extensions: Annotated[
+        list[str] | None,
+        Field(description='Optional extensions, for example ["wav", "ogg"]. Not with plugin.'),
+    ] = None,
+    limit: Annotated[int | None, Field(ge=1, le=500, description="Most files to give, 1-500. Default 50.")] = None,
+) -> models.FoundFiles:
+    """Search the LMMS sample, SoundFont, GIG and preset folders for files that load_file can load.
+
+    Gives paths such as factorysample:drums/kick01.ogg, sorted, ready for load_file.
+    It does not list other folders: for a file elsewhere, give its absolute path to load_file.
+    """
+    params: dict[str, Any] = {}
+    if query is not None:
+        params["query"] = query
+    if plugin is not None:
+        params["plugin"] = plugin
+    if extensions is not None:
+        params["extensions"] = extensions
+    if limit is not None:
+        params["limit"] = limit
+    return models.FoundFiles.model_validate(await call_lmms(ctx, "find_files", params))
 
 
 # ---------------------------------------------------------------------------
@@ -256,6 +295,31 @@ async def rename_track(
     Another track can have the same name. Then tracks/"Name" is ambiguous: use the handle or the index.
     """
     return models.Track.model_validate(await call_lmms(ctx, "rename_track", {"track": track, "name": name}))
+
+
+@mcp.tool(annotations=EDIT)
+async def load_file(
+    ctx: Context[LmmsLink],
+    track: Annotated[
+        str,
+        Field(description='An instrument track handle or path, for example tracks/"Kick". Its plugin loads the file.'),
+    ],
+    path: Annotated[
+        str,
+        Field(
+            description="A path from find_files, for example factorysample:drums/kick01.ogg, or an absolute path."
+        ),
+    ],
+) -> models.LoadedFile:
+    """Load a sample, SoundFont or other file into the plugin of an instrument track. One undo step.
+
+    Plugins: audiofileprocessor, slicert, sf2player, gigplayer, patman, opulenz, zynaddsubfx.
+    The plugin never changes: if it does not take the file type, add a track with a plugin
+    that does. Sf2 Player and GIG Player stop all audio while the file loads. After a
+    SoundFont, set the "Bank" and "Patch" knobs with set_param (General MIDI numbers for a GM
+    font). After undo of a load, the plugin's knob handles are invalid: use paths or list again.
+    """
+    return models.LoadedFile.model_validate(await call_lmms(ctx, "load_file", {"track": track, "path": path}))
 
 
 @mcp.tool(annotations=DESTRUCTIVE)

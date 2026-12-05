@@ -102,6 +102,24 @@ class TrackList(Result):
     tracks: list[Track]
 
 
+class LoadedFile(Track):
+    # The path as the plugin stores it, for example factorysample:drums/kick01.ogg.
+    # None for plugins that keep only the settings from the file (OpulenZ, ZynAddSubFX).
+    file: str | None
+
+
+class FoundFile(Result):
+    path: str
+    absolute: str
+    size: int
+
+
+class FoundFiles(Result):
+    files: list[FoundFile]
+    total: int
+    truncated: bool
+
+
 class Clip(Ref):
     index: int
     kind: str

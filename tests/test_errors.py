@@ -139,6 +139,14 @@ REASONS = {
     (-32012, "no_file"): ("The project has no file yet. Give a 'path'.", {}),
     (-32012, "plugin_load_failed"): ("The plugin 'x' did not load.", {"param": "plugin"}),
     (-32012, "nothing_to_undo"): ("There is nothing to undo.", {}),
+    (-32602, "no_file_support"): ("The plugin of this track cannot load files.", {"param": "track", "plugin": "kicker"}),
+    (-32602, "file_not_found"): ("The file does not exist.", {"param": "path"}),
+    (-32602, "unsupported_file_type"): (
+        "audiofileprocessor does not load .sf2 files.",
+        {"param": "path", "valid": ["wav", "ogg"], "plugins": ["sf2player"]},
+    ),
+    (-32602, "bad_file"): ("The file is not a file that sf2player can load.", {"param": "path"}),
+    (-32012, "load_failed"): ("sf2player did not load the file. Call undo to restore the track.", {"param": "path"}),
     (-32012, "nothing_to_redo"): ("There is nothing to redo.", {}),
     (-32010, "project_replaced"): ("The project was replaced.", {"handle": "g:track:1"}),
     (-32010, "not_found"): ("This object no longer exists.", {"handle": "g:track:1"}),
@@ -185,3 +193,15 @@ def test_details_of_wrong_types_and_files_are_shown():
     assert "kind: automation" in text(-32602, "Not a MIDI clip.", {"reason": "wrong_clip_kind", "kind": "automation"})
     assert "file: /a/b.mmp" in text(-32012, "The file exists.", {"reason": "file_exists", "file": "/a/b.mmp"})
     assert "options: Sine, Square" in text(-32602, "Bad.", {"reason": "unknown_option", "options": ["Sine", "Square"]})
+
+
+def test_file_errors_say_what_to_do():
+    t = text(-32602, "audiofileprocessor does not load .sf2 files.",
+             {"reason": "unsupported_file_type", "param": "path", "valid": ["wav", "ogg"], "plugins": ["sf2player"]})
+    assert "Nothing changed." in t
+    assert "loads: wav, ogg" in t
+    assert "load this file: sf2player" in t
+    assert "plugin: kicker" in text(-32602, "Cannot load files.", {"reason": "no_file_support", "plugin": "kicker"})
+    assert "find_files" in text(-32602, "The file does not exist.", {"reason": "file_not_found"})
+    assert "Nothing changed." in text(-32602, "Bad.", {"reason": "bad_file"})
+    assert "call undo" in text(-32012, "Did not load.", {"reason": "load_failed"})

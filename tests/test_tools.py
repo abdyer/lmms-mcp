@@ -76,6 +76,15 @@ RESULTS: dict[str, Any] = {
     "undo": {},
     "redo": {},
     "save_project": {"file": "/music/song.mmpz", "modified": False},
+    "load_file": {
+        **TRACK_ENTRY, "name": "kick01",
+        "instrument": {"name": "audiofileprocessor", "display_name": "AudioFileProcessor"},
+        "file": "factorysample:drums/kick01.ogg",
+    },
+    "find_files": {
+        "files": [{"path": "factorysample:drums/kick01.ogg", "absolute": "/lmms/data/samples/drums/kick01.ogg", "size": 9876}],
+        "total": 12, "truncated": True,
+    },
 }
 
 # Each tool, its arguments, and the params that the socket must get
@@ -119,6 +128,13 @@ CALLS = [
     ("set_loop", {"begin": 0, "end": 16}, {"begin": 0, "end": 768}),
     ("undo", {}, {}),
     ("redo", {}, {}),
+    ("load_file", {"track": "tracks/0", "path": "factorysample:drums/kick01.ogg"},
+     {"track": "tracks/0", "path": "factorysample:drums/kick01.ogg"}),
+    ("load_file", {"track": "g:track:1", "path": "/music/My Kick.wav"}, {"track": "g:track:1", "path": "/music/My Kick.wav"}),
+    ("find_files", {}, {}),
+    ("find_files", {"query": "kick 808", "plugin": "audiofileprocessor", "limit": 10},
+     {"query": "kick 808", "plugin": "audiofileprocessor", "limit": 10}),
+    ("find_files", {"extensions": ["sf2", "sf3"]}, {"extensions": ["sf2", "sf3"]}),
     ("save_project", {}, {}),
     ("save_project", {"path": "/music/a.mmp", "overwrite": True}, {"path": "/music/a.mmp", "overwrite": True}),
 ]
@@ -212,6 +228,36 @@ async def test_remove_track_gives_the_type(client_for, fake):
 async def test_rename_track_gives_the_track_after_the_change(client_for, fake):
     t = await call(client_for, fake, "rename_track", {"track": "g:track:1", "name": "Sub"})
     assert (t["handle"], t["path"], t["name"]) == ("g:track:1", 'tracks/"Sub"', "Sub")
+
+
+async def test_load_file_gives_the_track_and_the_stored_file(client_for, fake):
+    result = await call(client_for, fake, "load_file", {"track": "tracks/0", "path": "factorysample:drums/kick01.ogg"})
+    assert result["file"] == "factorysample:drums/kick01.ogg"
+    assert result["name"] == "kick01"
+    assert result["instrument"]["name"] == "audiofileprocessor"
+
+
+async def test_load_file_gives_no_file_for_plugins_that_store_none(client_for, fake):
+    fake.handler = lambda method, params: {**RESULTS["load_file"], "file": None}
+    async with client_for() as client:
+        result = await client.call_tool("load_file", {"track": "tracks/0", "path": "/presets/a.xiz"})
+    assert not result.is_error, result.content[0].text
+    assert result.structured_content["file"] is None
+
+
+async def test_find_files_gives_paths_total_and_truncated(client_for, fake):
+    result = await call(client_for, fake, "find_files", {"query": "kick"})
+    assert result["files"][0] == RESULTS["find_files"]["files"][0]
+    assert result["total"] == 12
+    assert result["truncated"] is True
+
+
+async def test_find_files_limit_is_checked_by_the_schema(client_for, fake):
+    fake.handler = socket_results
+    async with client_for() as client:
+        result = await client.call_tool("find_files", {"limit": 501})
+    assert result.is_error
+    assert not fake.sent
 
 
 async def test_undo_gives_a_result(client_for, fake):
@@ -349,12 +395,17 @@ async def test_every_tool_has_annotations_and_an_output_schema():
         assert tool.annotations is not None, tool.name
         assert tool.annotations.open_world_hint is False
         assert tool.output_schema is not None, tool.name
-    for name in ("get_project_summary", "list_tracks", "list_clips", "get_notes", "list_plugins", "list_params"):
+    for name in ("get_project_summary", "list_tracks", "list_clips", "get_notes", "list_plugins", "list_params",
+                 "find_files"):
         assert by_name[name].annotations.read_only_hint is True
     for name in ("remove_track", "set_notes"):
         assert by_name[name].annotations.destructive_hint is True
     for name in ("set_param", "set_tempo", "transport", "rename_track"):
         assert by_name[name].annotations.idempotent_hint is True
+    load = by_name["load_file"].annotations
+    assert load.read_only_hint is False
+    assert load.destructive_hint is False
+    assert not load.idempotent_hint
 
 
 async def test_descriptions_state_what_cannot_be_undone():
@@ -367,13 +418,23 @@ async def test_descriptions_state_what_cannot_be_undone():
     assert "Pattern Editor" in by_name["remove_track"]
     assert "One undo step" in by_name["rename_track"]
     assert "user's own edit" in by_name["undo"]
+    assert "One undo step" in by_name["load_file"]
+
+
+async def test_the_load_file_description_states_the_rules():
+    listed, _ = await tools()
+    text = next(t.description for t in listed if t.name == "load_file")
+    for words in ("never changes", "stop all audio", '"Bank" and "Patch"', "set_param", "General MIDI",
+                  "knob handles are invalid"):
+        assert words in text, words
 
 
 async def test_the_primer_is_there_and_short():
     _, instructions = await tools()
     assert instructions == bridge.INSTRUCTIONS
     assert len(instructions) < 2000
-    for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo", "#<n>"):
+    for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo", "#<n>",
+                 "find_files", "needs_file", "load_file", "file_types"):
         assert word in instructions
 
 

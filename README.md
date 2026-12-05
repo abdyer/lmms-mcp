@@ -50,11 +50,12 @@ There is one tool for each control socket method:
 | Read | Edit |
 |---|---|
 | `get_project_summary` | `add_instrument_track`, `rename_track`, `remove_track` |
-| `list_tracks` | `add_midi_clip`, `set_notes` |
-| `list_clips` | `set_param` |
-| `get_notes` | `set_tempo`, `transport`, `set_loop` |
-| `list_plugins` | `undo`, `redo` |
-| `list_params` | `save_project` |
+| `list_tracks` | `load_file` |
+| `list_clips` | `add_midi_clip`, `set_notes` |
+| `get_notes` | `set_param` |
+| `list_plugins` | `set_tempo`, `transport`, `set_loop` |
+| `list_params` | `undo`, `redo` |
+| `find_files` | `save_project` |
 
 - Positions and lengths are in **beats**, where one beat is one quarter note. In 4/4 a
   bar is 4 beats. Steps of 1/48 beat are allowed. A value with 4 or more decimals, such as
@@ -68,6 +69,12 @@ There is one tool for each control socket method:
 - `remove_track` removes a track of any kind. Removing a pattern track also deletes that
   pattern's clips in the Pattern Editor. `rename_track` allows a name that another track has;
   then use the handle or the index path.
+- `find_files` searches the LMMS sample, SoundFont, GIG and preset folders. `load_file`
+  loads a file into the plugin of an instrument track (AudioFileProcessor, SlicerT, Sf2
+  Player, GIG Player, PatMan, OpulenZ or ZynAddSubFX). It never changes the plugin. A path
+  is absolute or has an LMMS prefix, for example `factorysample:drums/kick01.ogg`. Sf2
+  Player and GIG Player stop all audio while the file loads. Set the SoundFont bank and
+  patch with `set_param` on the "Bank" and "Patch" knobs.
 - One edit call is one undo step. `undo` acts on the LMMS undo history, which also has
   your own edits. `add_instrument_track`, `remove_track` and `set_loop` cannot be undone.
 

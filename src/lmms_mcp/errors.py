@@ -139,6 +139,12 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
             f"The loop end (beat {_beats(data.get('end'))}) must be after the loop begin "
             f"(beat {_beats(data.get('begin'))}). Nothing changed. (LMMS said: {message})"
         )
+    if code == INVALID_PARAMS and reason == "unsupported_file_type":
+        return (
+            f"{message} Nothing changed. The plugin never changes: add a track with one of the "
+            f"plugins that load this file, then load it there. This track's plugin loads: "
+            f"{_names(data.get('valid'))}. Plugins that load this file: {_names(data.get('plugins'))}"
+        )
     if code == INVALID_PARAMS and reason in _HINTS:
         return f"{message} {_HINTS[reason]}{_extras(data)}"
     if code == NOT_ALLOWED and reason in _HINTS:
@@ -194,6 +200,12 @@ _HINTS = {
     "write_failed": "The file may not be saved. Ask the user to check the folder and the disk.",
     "no_file": "Ask the user where to save, then give an absolute path.",
     "plugin_load_failed": "No track was added. Try another plugin.",
+    "no_file_support": "Nothing changed. Use a track whose plugin has file_types in list_plugins, "
+    "or add one with add_instrument_track.",
+    "file_not_found": "Nothing changed. Call find_files to get a path that exists.",
+    "bad_file": "Nothing changed. The file is damaged, or its content is not the type its extension says. "
+    "Try another file.",
+    "load_failed": "The track may have changed: call undo to restore it, then try another file.",
     "nothing_to_undo": "The undo history is empty.",
     "nothing_to_redo": "There is nothing undone to redo.",
 }
@@ -228,7 +240,7 @@ def _detail(key: str, value: Any) -> str:
 def _extras(data: dict[str, Any], sep: str = " ") -> str:
     """Show the useful keys of `data` after the message."""
     parts = []
-    for key in ("param", "reason", "index", "type", "kind", "file", "valid", "options", "min", "max"):
+    for key in ("param", "reason", "index", "type", "kind", "plugin", "file", "valid", "options", "min", "max"):
         if key in data:
             parts.append(f"{key}: {_short(data[key])}")
     if not parts:
