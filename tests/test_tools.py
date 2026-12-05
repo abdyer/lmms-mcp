@@ -344,7 +344,7 @@ async def test_the_primer_is_there_and_short():
     _, instructions = await tools()
     assert instructions == bridge.INSTRUCTIONS
     assert len(instructions) < 2000
-    for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo"):
+    for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo", "#<n>"):
         assert word in instructions
 
 

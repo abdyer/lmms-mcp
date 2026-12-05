@@ -125,7 +125,13 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
             f"Names: {_names(data.get('names'))}"
         )
     if code == INVALID_PARAMS and reason == "ambiguous_path":
-        return f"{message} Use a handle or an index. Matches: {_matches(data.get('matches'))}"
+        matches = data.get("matches")
+        if _knob_matches(matches):
+            return (
+                f"{message} Use the path with #<n> from this list, as list_params gives it. "
+                f"Matches: {_matches(matches)}"
+            )
+        return f"{message} Use a handle or an index. Matches: {_matches(matches)}"
     if code == INVALID_PARAMS and reason in _NOTE_TEXTS:
         return _note_text(reason, message, data)
     if code == INVALID_PARAMS and reason == "empty_loop":
@@ -244,12 +250,20 @@ def _names(names: Any) -> str:
     return shown + (f", and {more} more" if more > 0 else "")
 
 
+def _knob_matches(matches: Any) -> bool:
+    """Knob matches have a path; track matches have an index."""
+    return isinstance(matches, list) and any(isinstance(m, dict) and "path" in m for m in matches)
+
+
 def _matches(matches: Any) -> str:
     if not isinstance(matches, list) or not matches:
         return "(none)"
     items = []
     for m in matches:
-        if isinstance(m, dict):
+        if isinstance(m, dict) and "path" in m:
+            kind = f"knob, handle {m['handle']}" if m.get("handle") else f"group of {m.get('count')} knobs"
+            items.append(f"{m['path']} ({kind})")
+        elif isinstance(m, dict):
             items.append(f"index {m.get('index')} (handle {m.get('handle')})")
         else:
             items.append(str(m))

@@ -41,7 +41,9 @@ Objects: tracks, clips and knobs have a handle (for example "a91f:track:12") and
 path (for example tracks/"Bass", tracks/0/clips/2, tracks/"Bass"/knobs/"Volume"). \
 Every tool that takes an object accepts either. A handle is valid until the project \
 is replaced (New or Open) or the object is deleted or undone; then list again. \
-Paths with an index change when tracks or clips are added or removed.
+Paths with an index change when tracks or clips are added or removed. \
+When names repeat at one level of a knob path, each one has #<n> after the name, \
+from 0: "Cutoff frequency"#1. Use the paths that list_params gives.
 
 Normal order: get_project_summary, then list_tracks, list_clips, get_notes or \
 list_params, then edit. Call list_plugins before add_instrument_track, and \

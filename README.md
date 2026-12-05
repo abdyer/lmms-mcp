@@ -62,7 +62,9 @@ There is one tool for each control socket method:
 - A pitch is a MIDI number or a note name: `C4` is 60, `F#3`, `Bb2`.
 - Note volume is 0 to 200 (100 is normal), and pan is -100 (left) to 100 (right).
 - Tracks, clips and knobs have a handle and a path, for example `tracks/"Bass"/knobs/"Volume"`.
-  Each tool that takes an object accepts either.
+  Each tool that takes an object accepts either. When names repeat at one level of a knob
+  path, each one has `#<n>` after the name, from 0, for example
+  `tracks/"Bass"/knobs/"Envelopes/LFOs"/"Cutoff frequency"#1`.
 - One edit call is one undo step. `undo` acts on the LMMS undo history, which also has
   your own edits. `add_instrument_track`, `remove_track` and `set_loop` cannot be undone.
 

@@ -64,6 +64,30 @@ def test_ambiguous_path_shows_each_match():
     assert "Use a handle or an index" in t
 
 
+def test_ambiguous_knob_path_says_to_use_the_path_with_the_suffix():
+    t = text(
+        -32602,
+        'More than one item is named "Cutoff frequency" at this level. Use the path with #<n>.',
+        {
+            "reason": "ambiguous_path",
+            "segment": '"Cutoff frequency"',
+            "matches": [
+                {"name": "Cutoff frequency", "path": 'tracks/0/knobs/"Cutoff frequency"#0', "count": 9},
+                {
+                    "name": "Cutoff frequency",
+                    "path": 'tracks/0/knobs/"Cutoff frequency"#1',
+                    "count": 1,
+                    "handle": "g:knob:7",
+                },
+            ],
+        },
+    )
+    assert "Use the path with #<n>" in t
+    assert "Use a handle or an index" not in t
+    assert 'tracks/0/knobs/"Cutoff frequency"#0 (group of 9 knobs)' in t
+    assert 'tracks/0/knobs/"Cutoff frequency"#1 (knob, handle g:knob:7)' in t
+
+
 def test_invalid_params_and_not_allowed_give_the_message_and_param():
     t = text(-32602, "The value is out of range.", {"param": "value", "reason": "out_of_range", "min": 0, "max": 1})
     assert t.startswith("The value is out of range.")
