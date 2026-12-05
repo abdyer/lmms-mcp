@@ -82,7 +82,7 @@ async def test_stdio_smoke(folder: Path):
     with FakeLmms(runtime, name="smoke") as lmms:
         async with Client(params, raise_exceptions=True) as client:
             tools = await client.list_tools()
-            assert len(tools.tools) == 17
+            assert len(tools.tools) == 18
             assert "LMMS" in (client.instructions or "")
             # The bridge connects on the first call, not at start-up
             assert lmms.connections == 0

@@ -49,7 +49,7 @@ There is one tool for each control socket method:
 
 | Read | Edit |
 |---|---|
-| `get_project_summary` | `add_instrument_track`, `remove_track` |
+| `get_project_summary` | `add_instrument_track`, `rename_track`, `remove_track` |
 | `list_tracks` | `add_midi_clip`, `set_notes` |
 | `list_clips` | `set_param` |
 | `get_notes` | `set_tempo`, `transport`, `set_loop` |
@@ -65,6 +65,9 @@ There is one tool for each control socket method:
   Each tool that takes an object accepts either. When names repeat at one level of a knob
   path, each one has `#<n>` after the name, from 0, for example
   `tracks/"Bass"/knobs/"Envelopes/LFOs"/"Cutoff frequency"#1`.
+- `remove_track` removes a track of any kind. Removing a pattern track also deletes that
+  pattern's clips in the Pattern Editor. `rename_track` allows a name that another track has;
+  then use the handle or the index path.
 - One edit call is one undo step. `undo` acts on the LMMS undo history, which also has
   your own edits. `add_instrument_track`, `remove_track` and `set_loop` cannot be undone.
 

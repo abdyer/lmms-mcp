@@ -174,6 +174,12 @@ def test_an_empty_loop_gives_beats():
     assert t.startswith("The loop end (beat 2) must be after the loop begin (beat 4). Nothing changed.")
 
 
+def test_an_empty_track_name_names_the_param():
+    t = text(-32602, "The name must contain a character that is not a space.", {"reason": "bad_value", "param": "name"})
+    assert "Nothing changed." in t
+    assert "param: name" in t
+
+
 def test_details_of_wrong_types_and_files_are_shown():
     assert "type: sample" in text(-32602, "Not an instrument track.", {"reason": "wrong_track_type", "type": "sample"})
     assert "kind: automation" in text(-32602, "Not a MIDI clip.", {"reason": "wrong_clip_kind", "kind": "automation"})

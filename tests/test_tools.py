@@ -45,7 +45,12 @@ RESULTS: dict[str, Any] = {
         "length": 1344, "transport": TRANSPORT, "loop": LOOP,
         "tracks": [{**TRACK, "type": "instrument", "name": "Bass"}],
     },
-    "list_tracks": {"tracks": [TRACK_ENTRY, {**TRACK_ENTRY, "type": "sample", "instrument": None}]},
+    "list_tracks": {"tracks": [
+        TRACK_ENTRY,
+        {k: v for k, v in TRACK_ENTRY.items() if k != "instrument"} | {"type": "sample", "name": "Drums"},
+        {k: v for k, v in TRACK_ENTRY.items() if k not in ("instrument", "volume", "pan", "mixer_channel")}
+        | {"type": "pattern", "name": "Beat"},
+    ]},
     "list_clips": {"track": TRACK, "clips": [CLIP_ENTRY]},
     "get_notes": {
         "clip": {**CLIP, "start": 192, "length": 384},
@@ -60,7 +65,8 @@ RESULTS: dict[str, Any] = {
     }]},
     "list_params": {"target": TRACK, "knobs": [KNOB], "groups": [{"path": 'tracks/"Bass"/knobs/"Env"', "name": "Env", "count": 9}]},
     "add_instrument_track": TRACK_ENTRY,
-    "remove_track": {"removed": {**TRACK, "name": "Bass"}},
+    "remove_track": {"removed": {**TRACK, "name": "Bass", "type": "instrument"}},
+    "rename_track": {**TRACK_ENTRY, "name": "Sub", "path": 'tracks/"Sub"'},
     "add_midi_clip": CLIP_ENTRY,
     "set_notes": {"clip": {**CLIP, "start": 192, "length": 384}, "added": 1, "removed": 1, "note_count": 2},
     "set_param": {**KNOB, "value": 50, "display": "50%"},
@@ -84,6 +90,8 @@ CALLS = [
     ("add_instrument_track", {"plugin": "tripleoscillator"}, {"plugin": "tripleoscillator"}),
     ("add_instrument_track", {"plugin": "Kicker", "name": "Kick"}, {"plugin": "Kicker", "name": "Kick"}),
     ("remove_track", {"track": "g:track:1"}, {"track": "g:track:1"}),
+    ("rename_track", {"track": "tracks/0", "name": "Sub"}, {"track": "tracks/0", "name": "Sub"}),
+    ("rename_track", {"track": "tracks/0", "name": " Pad 2 "}, {"track": "tracks/0", "name": " Pad 2 "}),
     ("add_midi_clip", {"track": "tracks/0", "start": 4}, {"track": "tracks/0", "start": 192}),
     ("add_midi_clip", {"track": "tracks/0", "start": 0.5, "length": 8}, {"track": "tracks/0", "start": 24, "length": 384}),
     (
@@ -186,6 +194,24 @@ async def test_notes_give_beats_and_note_names(client_for, fake):
 async def test_a_non_instrument_track_has_no_instrument(client_for, fake):
     t = await call(client_for, fake, "list_tracks")
     assert t["tracks"][1]["instrument"] is None
+
+
+async def test_a_sample_track_gives_volume_pan_and_mixer_channel(client_for, fake):
+    sample, pattern = (await call(client_for, fake, "list_tracks"))["tracks"][1:]
+    assert sample["type"] == "sample"
+    assert (sample["volume"], sample["pan"], sample["mixer_channel"]) == (100, 0, 0)
+    assert pattern["type"] == "pattern"
+    assert pattern["volume"] is None and pattern["mixer_channel"] is None
+
+
+async def test_remove_track_gives_the_type(client_for, fake):
+    removed = (await call(client_for, fake, "remove_track", {"track": "tracks/0"}))["removed"]
+    assert removed == {**TRACK, "name": "Bass", "type": "instrument"}
+
+
+async def test_rename_track_gives_the_track_after_the_change(client_for, fake):
+    t = await call(client_for, fake, "rename_track", {"track": "g:track:1", "name": "Sub"})
+    assert (t["handle"], t["path"], t["name"]) == ("g:track:1", 'tracks/"Sub"', "Sub")
 
 
 async def test_undo_gives_a_result(client_for, fake):
@@ -327,7 +353,7 @@ async def test_every_tool_has_annotations_and_an_output_schema():
         assert by_name[name].annotations.read_only_hint is True
     for name in ("remove_track", "set_notes"):
         assert by_name[name].annotations.destructive_hint is True
-    for name in ("set_param", "set_tempo", "transport"):
+    for name in ("set_param", "set_tempo", "transport", "rename_track"):
         assert by_name[name].annotations.idempotent_hint is True
 
 
@@ -337,6 +363,9 @@ async def test_descriptions_state_what_cannot_be_undone():
     for name in ("add_instrument_track", "remove_track", "set_loop"):
         assert "cannot be undone" in by_name[name]
     assert "confirm" in by_name["remove_track"]
+    assert "any kind" in by_name["remove_track"]
+    assert "Pattern Editor" in by_name["remove_track"]
+    assert "One undo step" in by_name["rename_track"]
     assert "user's own edit" in by_name["undo"]
 
 

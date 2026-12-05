@@ -43,7 +43,8 @@ Every tool that takes an object accepts either. A handle is valid until the proj
 is replaced (New or Open) or the object is deleted or undone; then list again. \
 Paths with an index change when tracks or clips are added or removed. \
 When names repeat at one level of a knob path, each one has #<n> after the name, \
-from 0: "Cutoff frequency"#1. Use the paths that list_params gives.
+from 0: "Cutoff frequency"#1. Use the paths that list_params gives. \
+Track names can repeat: then use the handle or the index path.
 
 Normal order: get_project_summary, then list_tracks, list_clips, get_notes or \
 list_params, then edit. Call list_plugins before add_instrument_track, and \
@@ -165,7 +166,10 @@ async def list_tracks(
         str | None, Field(description='Optional track handle or path, for example tracks/"Bass". Omit for all.')
     ] = None,
 ) -> models.TrackList:
-    """List the tracks in Song Editor order: mute, solo, clip count, and instrument, volume and pan.
+    """List the tracks in Song Editor order: type, mute, solo and clip count.
+
+    Instrument tracks also give instrument, volume, pan and mixer channel; sample tracks
+    give volume, pan and mixer channel.
 
     To change mute, solo, volume or pan, use list_params and set_param on the track.
     """
@@ -238,11 +242,29 @@ async def add_instrument_track(
     return models.Track.model_validate(await call_lmms(ctx, "add_instrument_track", params))
 
 
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def rename_track(
+    ctx: Context[LmmsLink],
+    track: TrackArg,
+    name: Annotated[
+        str,
+        Field(description="The new name, stored as given. It must contain a character that is not a space."),
+    ],
+) -> models.Track:
+    """Rename a track of any kind. One undo step. The handle stays the same; the name path changes.
+
+    Another track can have the same name. Then tracks/"Name" is ambiguous: use the handle or the index.
+    """
+    return models.Track.model_validate(await call_lmms(ctx, "rename_track", {"track": track, "name": name}))
+
+
 @mcp.tool(annotations=DESTRUCTIVE)
 async def remove_track(ctx: Context[LmmsLink], track: TrackArg) -> models.Removed:
-    """Remove an instrument track and all its clips. Ask the user to confirm first.
+    """Remove a track of any kind (instrument, sample, pattern or automation) and all its clips.
 
-    This cannot be undone. The index paths of later tracks move down by one.
+    Ask the user to confirm first. This cannot be undone. Removing a pattern track also
+    deletes that pattern's clips in the Pattern Editor. The index paths of later tracks
+    move down by one. The result gives the type of the removed track.
     """
     return models.Removed.model_validate(await call_lmms(ctx, "remove_track", {"track": track}))
 

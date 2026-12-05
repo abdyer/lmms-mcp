@@ -90,7 +90,9 @@ class Track(Ref):
     muted: bool
     solo: bool
     clip_count: int
+    # Instrument tracks only
     instrument: Instrument | None = None
+    # Instrument and sample tracks
     volume: float | None = None
     pan: float | None = None
     mixer_channel: int | None = None
@@ -221,6 +223,7 @@ class ParamList(Result):
 
 class RemovedTrack(Ref):
     name: str
+    type: str
 
 
 class Removed(Result):
