@@ -90,6 +90,10 @@ class Track(Ref):
     muted: bool
     solo: bool
     clip_count: int
+    # "song" or "pattern_editor"
+    container: str | None = None
+    # Pattern tracks only: the number of their pattern
+    pattern: int | None = None
     # Instrument tracks only
     instrument: Instrument | None = None
     # Instrument and sample tracks
@@ -128,6 +132,13 @@ class Clip(Ref):
     length: float
     muted: bool
     note_count: int | None = None
+    # Pattern clips and Pattern Editor clips: the number of the pattern
+    pattern: int | None = None
+    # Pattern Editor MIDI clips: the step count, true if it holds step notes only,
+    # and (from list_patterns and set_steps) the steps that are on
+    steps: int | None = None
+    beat: bool | None = None
+    on: list[int] | None = None
 
     @classmethod
     def from_socket(cls, d: dict[str, Any]) -> Clip:
@@ -246,6 +257,42 @@ class RemovedTrack(Ref):
 
 class Removed(Result):
     removed: RemovedTrack
+
+
+class Pattern(Result):
+    index: int
+    track: Ref
+    name: str
+    length: float
+    steps: int
+
+    @classmethod
+    def from_socket(cls, d: dict[str, Any]) -> Pattern:
+        return cls.model_validate({**d, "length": to_beats(d["length"])})
+
+
+class PatternRow(Ref):
+    index: int
+    type: str
+    name: str
+    muted: bool
+    clips: list[Clip]
+
+    @classmethod
+    def from_socket(cls, d: dict[str, Any]) -> PatternRow:
+        return cls.model_validate({**d, "clips": [Clip.from_socket(c) for c in d["clips"]]})
+
+
+class PatternList(Result):
+    patterns: list[Pattern]
+    rows: list[PatternRow]
+
+    @classmethod
+    def from_socket(cls, d: dict[str, Any]) -> PatternList:
+        return cls(
+            patterns=[Pattern.from_socket(p) for p in d["patterns"]],
+            rows=[PatternRow.from_socket(r) for r in d["rows"]],
+        )
 
 
 class RemovedClip(Result):

@@ -70,6 +70,28 @@ RESULTS: dict[str, Any] = {
     "add_midi_clip": CLIP_ENTRY,
     "edit_clip": {**CLIP_ENTRY, "start": 768, "name": "Fill", "muted": True},
     "remove_clip": {"removed": CLIP_ENTRY},
+    "add_pattern_track": {
+        **{k: v for k, v in TRACK_ENTRY.items() if k not in ("instrument", "volume", "pan", "mixer_channel")},
+        "type": "pattern", "name": "Chorus", "path": 'tracks/"Chorus"', "container": "song", "pattern": 1,
+    },
+    "add_pattern_clip": {**CLIP_ENTRY, "kind": "pattern", "pattern": 1, "start": 768, "length": 192},
+    "list_patterns": {
+        "patterns": [{"index": 0, "track": TRACK, "name": "Beat", "length": 384, "steps": 32}],
+        "rows": [{
+            "handle": "g:track:5", "path": 'pattern_editor/"Kick"', "index": 0, "type": "instrument",
+            "name": "Kick", "muted": False,
+            "clips": [{
+                "handle": "g:clip:6", "path": 'pattern_editor/"Kick"/clips/0', "index": 0, "kind": "midi",
+                "name": "", "start": 0, "length": 384, "muted": False, "note_count": 2, "pattern": 0,
+                "steps": 32, "beat": True, "on": [0, 8],
+            }],
+        }],
+    },
+    "set_steps": {
+        "handle": "g:clip:6", "path": 'pattern_editor/"Kick"/clips/0', "index": 0, "kind": "midi", "name": "",
+        "start": 0, "length": 192, "muted": False, "note_count": 3, "pattern": 0, "steps": 16, "beat": True,
+        "on": [0, 4, 8],
+    },
     "set_notes": {"clip": {**CLIP, "start": 192, "length": 384}, "added": 1, "removed": 1, "note_count": 2},
     "set_param": {**KNOB, "value": 50, "display": "50%"},
     "set_tempo": {"tempo": 128},
@@ -112,6 +134,29 @@ CALLS = [
         {"clip": "c", "start": 768, "length": 24, "name": "", "muted": True},
     ),
     ("remove_clip", {"clip": "g:clip:2"}, {"clip": "g:clip:2"}),
+    (
+        "add_instrument_track",
+        {"plugin": "kicker", "name": "Kick", "container": "pattern_editor"},
+        {"plugin": "kicker", "name": "Kick", "container": "pattern_editor"},
+    ),
+    ("add_pattern_track", {}, {}),
+    ("add_pattern_track", {"name": "Chorus"}, {"name": "Chorus"}),
+    ("add_pattern_clip", {"track": "tracks/1", "start": 16}, {"track": "tracks/1", "start": 768}),
+    ("add_pattern_clip", {"track": "t", "start": 0, "length": 2}, {"track": "t", "start": 0, "length": 96}),
+    ("list_patterns", {}, {}),
+    ("list_patterns", {"pattern": 1}, {"pattern": 1}),
+    ("list_patterns", {"pattern": 'tracks/"Beat"'}, {"pattern": 'tracks/"Beat"'}),
+    ("set_steps", {"clip": "c", "steps": 32}, {"clip": "c", "steps": 32}),
+    (
+        "set_steps",
+        {"clip": "c", "on": [0, {"step": 4}, {"step": 8, "pitch": "C4", "volume": 60, "pan": -20}], "off": [2]},
+        {"clip": "c", "on": [0, {"step": 4}, {"step": 8, "key": 60, "volume": 60, "pan": -20}], "off": [2]},
+    ),
+    (
+        "set_notes",
+        {"clip": "c", "add": [{"start": 1, "length": 0.25, "pitch": 57, "step": True}]},
+        {"clip": "c", "add": [{"start": 48, "length": 12, "key": 57, "volume": 100, "pan": 0, "step": True}]},
+    ),
     (
         "set_notes",
         {"clip": "c", "replace": [{"start": 0.25, "length": 1, "pitch": "C4"}, {"start": 1, "length": 0.5, "pitch": 64, "volume": 150, "pan": -30}]},
@@ -239,6 +284,22 @@ async def test_edit_clip_and_remove_clip_give_beats(client_for, fake):
     assert (edited["start"], edited["length"], edited["name"], edited["muted"]) == (16, 8, "Fill", True)
     removed = (await call(client_for, fake, "remove_clip", {"clip": "c"}))["removed"]
     assert (removed["handle"], removed["kind"], removed["start"], removed["length"]) == ("g:clip:2", "midi", 4, 8)
+
+
+async def test_list_patterns_gives_beats(client_for, fake):
+    result = await call(client_for, fake, "list_patterns")
+    assert result["patterns"][0]["length"] == 8
+    cell = result["rows"][0]["clips"][0]
+    assert (cell["length"], cell["steps"], cell["beat"], cell["on"], cell["pattern"]) == (8, 32, True, [0, 8], 0)
+
+
+async def test_set_steps_and_add_pattern_clip_give_beats(client_for, fake):
+    clip = await call(client_for, fake, "set_steps", {"clip": "c", "on": [4]})
+    assert (clip["length"], clip["on"], clip["steps"]) == (4, [0, 4, 8], 16)
+    added = await call(client_for, fake, "add_pattern_clip", {"track": "t", "start": 16})
+    assert (added["kind"], added["pattern"], added["start"], added["length"]) == ("pattern", 1, 16, 4)
+    track = await call(client_for, fake, "add_pattern_track")
+    assert (track["type"], track["pattern"], track["container"]) == ("pattern", 1, "song")
 
 
 async def test_rename_track_gives_the_track_after_the_change(client_for, fake):
@@ -412,11 +473,11 @@ async def test_every_tool_has_annotations_and_an_output_schema():
         assert tool.annotations.open_world_hint is False
         assert tool.output_schema is not None, tool.name
     for name in ("get_project_summary", "list_tracks", "list_clips", "get_notes", "list_plugins", "list_params",
-                 "find_files"):
+                 "find_files", "list_patterns"):
         assert by_name[name].annotations.read_only_hint is True
     for name in ("remove_track", "remove_clip", "set_notes"):
         assert by_name[name].annotations.destructive_hint is True
-    for name in ("set_param", "set_tempo", "transport", "rename_track", "edit_clip"):
+    for name in ("set_param", "set_tempo", "transport", "rename_track", "edit_clip", "set_steps"):
         assert by_name[name].annotations.idempotent_hint is True
     load = by_name["load_file"].annotations
     assert load.read_only_hint is False
@@ -427,12 +488,12 @@ async def test_every_tool_has_annotations_and_an_output_schema():
 async def test_descriptions_state_what_cannot_be_undone():
     listed, _ = await tools()
     by_name = {t.name: t.description for t in listed}
-    for name in ("add_instrument_track", "remove_track", "set_loop"):
+    for name in ("add_instrument_track", "add_pattern_track", "remove_track", "set_loop"):
         assert "cannot be undone" in by_name[name]
     assert "confirm" in by_name["remove_track"]
     assert "any kind" in by_name["remove_track"]
     assert "Pattern Editor" in by_name["remove_track"]
-    for name in ("rename_track", "edit_clip", "remove_clip"):
+    for name in ("rename_track", "edit_clip", "remove_clip", "add_pattern_clip", "set_steps"):
         assert "One undo step" in by_name[name]
     assert "user's own edit" in by_name["undo"]
     assert "One undo step" in by_name["load_file"]
@@ -451,7 +512,7 @@ async def test_the_primer_is_there_and_short():
     assert instructions == bridge.INSTRUCTIONS
     assert len(instructions) < 2000
     for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo", "#<n>",
-                 "find_files", "needs_file", "load_file", "file_types"):
+                 "find_files", "needs_file", "load_file", "file_types", "pattern_editor/", "set_steps"):
         assert word in instructions
 
 

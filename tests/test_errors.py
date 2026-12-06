@@ -153,6 +153,8 @@ REASONS = {
     (-32010, "wrong_kind"): ("This handle is not a track.", {"handle": "g:knob:1"}),
     (-32010, "path_not_found"): ('Nothing matches "Bas".', {"names": ["Bass"]}),
     (-32602, "ambiguous_path"): ("Two tracks match.", {"matches": [{"index": 0, "handle": "g:track:1"}]}),
+    (-32012, "fixed_clip"): ("A Pattern Editor clip cannot be removed.", {"param": "clip"}),
+    (-32602, "bad_step"): ("on[1]: a step must be a whole number from 0 to 15.", {"param": "on", "index": 1, "steps": 16}),
 }
 
 

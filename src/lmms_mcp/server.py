@@ -33,7 +33,7 @@ The user hears every change live, so make small edits and say what you changed.
 Units: positions and lengths are in beats. One beat is one quarter note (in 4/4 a bar \
 is 4 beats; get_project_summary gives beats_per_bar). Steps of 1/48 beat are allowed, \
 for example 0.25 for a sixteenth note or 0.3333 for a triplet eighth note. A value \
-with 4 or more decimals, such as 5.8333, goes to the nearest step. Note positions start at 0 at the clip start. \
+with 4 or more decimals, such as 5.8333, goes to the nearest step. \
 A pitch is a MIDI number or a note name: C4 = 60, F#3, Bb2. Note volume is 0 to 200 \
 (100 is normal) and pan is -100 (left) to 100 (right). There is no MIDI velocity.
 
@@ -42,8 +42,10 @@ path (for example tracks/"Bass", tracks/0/clips/2, tracks/"Bass"/knobs/"Volume")
 Every tool that takes an object accepts either. A handle is valid until the project \
 is replaced (New or Open) or the object is deleted or undone; then list again. \
 Paths with an index change when tracks or clips are added or removed. \
+Pattern Editor rows are pattern_editor/"Kick"; clip n of a row is pattern n; edit \
+its steps with set_steps. \
 When names repeat at one level of a knob path, each one has #<n> after the name, \
-from 0: "Cutoff frequency"#1. Use the paths that list_params gives. \
+from 0: "Cutoff frequency"#1. \
 Track names can repeat: then use the handle or the index path.
 
 Files: to play a sample, call find_files, then add_instrument_track with a plugin \
@@ -54,8 +56,8 @@ Normal order: get_project_summary, then list_tracks, list_clips, get_notes or \
 list_params, then edit. Call list_plugins before add_instrument_track, and \
 list_params before set_param. One edit call is one undo step. undo acts on the \
 shared LMMS undo history, which also holds the user's own edits. \
-add_instrument_track, remove_track and set_loop cannot be undone; ask the user \
-before you remove a track.
+add_instrument_track, add_pattern_track, remove_track and set_loop cannot be undone; \
+ask the user before you remove a track.
 """
 
 
@@ -107,11 +109,14 @@ DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_
 
 TrackArg = Annotated[
     str,
-    Field(description='A track handle or path, for example tracks/"Bass" or tracks/0.'),
+    Field(description='A track handle or path, for example tracks/"Bass", tracks/0 or pattern_editor/"Kick".'),
 ]
 ClipArg = Annotated[
     str,
-    Field(description='A MIDI clip handle or path, for example tracks/"Bass"/clips/0 (clips in timeline order).'),
+    Field(
+        description='A MIDI clip handle or path, for example tracks/"Bass"/clips/0 (clips in timeline order) '
+        'or pattern_editor/"Kick"/clips/0 (clip n is pattern n).'
+    ),
 ]
 AnyClipArg = Annotated[
     str,
@@ -131,6 +136,21 @@ class NoteIn(BaseModel):
     pitch: Pitch
     volume: Annotated[int, Field(ge=0, le=200, description="0-200, 100 is normal. Default 100.")] = 100
     pan: Annotated[int, Field(ge=-100, le=100, description="-100 left to 100 right. Default 0.")] = 0
+    step: Annotated[
+        bool, Field(description="true for a Pattern Editor step note, as get_notes gives it. Default false.")
+    ] = False
+
+
+class StepIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    step: Annotated[int, Field(ge=0, description="Step number from 0. In 4/4 one step is a sixteenth note.")]
+    pitch: Annotated[
+        int | str | None,
+        Field(description="Optional MIDI number or note name, for example 60 or C4. Default: the step's pitch now."),
+    ] = None
+    volume: Annotated[int | None, Field(ge=0, le=200, description="0-200, 100 is normal.")] = None
+    pan: Annotated[int | None, Field(ge=-100, le=100, description="-100 left to 100 right.")] = None
 
 
 class NoteSpot(BaseModel):
@@ -140,17 +160,37 @@ class NoteSpot(BaseModel):
     pitch: Pitch
 
 
-def notes_to_socket(notes: list[NoteIn], param: str) -> list[dict[str, int]]:
-    return [
-        {
+def notes_to_socket(notes: list[NoteIn], param: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for i, n in enumerate(notes):
+        note: dict[str, Any] = {
             "start": ticks(n.start, f"{param}[{i}].start"),
             "length": ticks(n.length, f"{param}[{i}].length"),
             "key": key(n.pitch, f"{param}[{i}].pitch"),
             "volume": n.volume,
             "pan": n.pan,
         }
-        for i, n in enumerate(notes)
-    ]
+        if n.step:
+            note["step"] = True
+        out.append(note)
+    return out
+
+
+def steps_to_socket(steps: list[int | StepIn]) -> list[int | dict[str, int]]:
+    out: list[int | dict[str, int]] = []
+    for i, s in enumerate(steps):
+        if isinstance(s, int):
+            out.append(s)
+            continue
+        step: dict[str, int] = {"step": s.step}
+        if s.pitch is not None:
+            step["key"] = key(s.pitch, f"on[{i}].pitch")
+        if s.volume is not None:
+            step["volume"] = s.volume
+        if s.pan is not None:
+            step["pan"] = s.pan
+        out.append(step)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -198,6 +238,24 @@ async def get_notes(ctx: Context[LmmsLink], clip: ClipArg) -> models.Notes:
     Note start is in beats from the clip start; length is in beats.
     """
     return models.Notes.from_socket(await call_lmms(ctx, "get_notes", {"clip": clip}))
+
+
+@mcp.tool(annotations=READ)
+async def list_patterns(
+    ctx: Context[LmmsLink],
+    pattern: Annotated[
+        int | str | None,
+        Field(description='Optional pattern number from 0, or a pattern track path such as tracks/"Beat". Omit for all.'),
+    ] = None,
+) -> models.PatternList:
+    """List the patterns and the Pattern Editor rows, with the clip of each row for each pattern.
+
+    A pattern is a pattern track in the Song Editor. Each Pattern Editor row has one clip for
+    each pattern: pattern_editor/"Kick"/clips/<pattern>. A clip gives its steps (the step
+    count), on (the steps that play) and beat (false if it also has regular notes).
+    """
+    params = {"pattern": pattern} if pattern is not None else {}
+    return models.PatternList.from_socket(await call_lmms(ctx, "list_patterns", params))
 
 
 @mcp.tool(annotations=READ)
@@ -274,14 +332,21 @@ async def add_instrument_track(
         str, Field(description="A plugin name or display name from list_plugins, for example tripleoscillator.")
     ],
     name: Annotated[str | None, Field(description="Optional track name. Default: the plugin's display name.")] = None,
+    container: Annotated[
+        Literal["song", "pattern_editor"],
+        Field(description='"song" (default) for the Song Editor, or "pattern_editor" for a Pattern Editor row.'),
+    ] = "song",
 ) -> models.Track:
-    """Add an instrument track at the end of the Song Editor. Call list_plugins first.
+    """Add an instrument track at the end of the Song Editor or the Pattern Editor. Call list_plugins first.
 
-    This cannot be undone with undo.
+    A Pattern Editor row gets one clip for each pattern; if there is no pattern, LMMS also
+    adds a pattern track. This cannot be undone with undo.
     """
     params = {"plugin": plugin}
     if name is not None:
         params["name"] = name
+    if container != "song":
+        params["container"] = container
     return models.Track.model_validate(await call_lmms(ctx, "add_instrument_track", params))
 
 
@@ -330,6 +395,7 @@ async def load_file(
 async def remove_track(ctx: Context[LmmsLink], track: TrackArg) -> models.Removed:
     """Remove a track of any kind (instrument, sample, pattern or automation) and all its clips.
 
+    A pattern_editor/ path removes a Pattern Editor row.
     Ask the user to confirm first. This cannot be undone. Removing a pattern track also
     deletes that pattern's clips in the Pattern Editor. The index paths of later tracks
     move down by one. The result gives the type of the removed track.
@@ -354,6 +420,68 @@ async def add_midi_clip(
     return models.Clip.from_socket(await call_lmms(ctx, "add_midi_clip", params))
 
 
+@mcp.tool(annotations=EDIT)
+async def add_pattern_track(
+    ctx: Context[LmmsLink],
+    name: Annotated[str | None, Field(description='Optional name. Default: "Pattern <n>".')] = None,
+) -> models.Track:
+    """Add a pattern: a pattern track at the end of the Song Editor. This cannot be undone with undo.
+
+    Each Pattern Editor row gets one empty clip for the new pattern. Edit its steps with
+    set_steps, then place it in the song with add_pattern_clip.
+    """
+    params = {"name": name} if name is not None else {}
+    return models.Track.model_validate(await call_lmms(ctx, "add_pattern_track", params))
+
+
+@mcp.tool(annotations=EDIT)
+async def add_pattern_clip(
+    ctx: Context[LmmsLink],
+    track: Annotated[str, Field(description='A pattern track handle or path, for example tracks/"Beat".')],
+    start: Annotated[float, Field(ge=0, description="Beats from the song start, for example 16 for bar 5 in 4/4.")],
+    length: Annotated[
+        float | None,
+        Field(gt=0, description="Optional length in beats. Omit for the length of the pattern."),
+    ] = None,
+) -> models.Clip:
+    """Add a clip to a pattern track, so that its pattern plays at that place in the song. One undo step."""
+    params: dict[str, Any] = {"track": track, "start": ticks(start, "start")}
+    if length is not None:
+        params["length"] = ticks(length, "length")
+    return models.Clip.from_socket(await call_lmms(ctx, "add_pattern_clip", params))
+
+
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def set_steps(
+    ctx: Context[LmmsLink],
+    clip: Annotated[
+        str, Field(description='A Pattern Editor clip handle or path, for example pattern_editor/"Kick"/clips/0.')
+    ],
+    on: Annotated[
+        list[int | StepIn] | None,
+        Field(description='Steps to turn on, for example [0, 4, {"step": 8, "volume": 60}]. A step that is on gets the new values.'),
+    ] = None,
+    off: Annotated[list[int] | None, Field(description="Steps to turn off, for example [2, 6].")] = None,
+    steps: Annotated[
+        int | None,
+        Field(gt=0, description="New step count, a whole number of bars (16, 32, ... in 4/4). Fewer steps removes the steps after the end."),
+    ] = None,
+) -> models.Clip:
+    """Turn steps of a Pattern Editor clip on and off, or change its step count. One undo step.
+
+    Steps count from 0; in 4/4 one step is a sixteenth note (0.25 beat). A new step uses the
+    default pitch, volume 100 and pan 0. If one entry is wrong, nothing changes.
+    """
+    params: dict[str, Any] = {"clip": clip}
+    if on is not None:
+        params["on"] = steps_to_socket(on)
+    if off is not None:
+        params["off"] = off
+    if steps is not None:
+        params["steps"] = steps
+    return models.Clip.from_socket(await call_lmms(ctx, "set_steps", params))
+
+
 @mcp.tool(annotations=IDEMPOTENT_EDIT)
 async def edit_clip(
     ctx: Context[LmmsLink],
@@ -368,9 +496,9 @@ async def edit_clip(
     name: Annotated[str | None, Field(description="New clip name. An empty name is allowed.")] = None,
     muted: Annotated[bool | None, Field(description="true mutes the clip, false unmutes it.")] = None,
 ) -> models.Clip:
-    """Move, resize, rename or mute a clip of any kind in the Song Editor. One undo step.
+    """Move, resize, rename or mute a clip of any kind. One undo step.
 
-    Give at least one of start, length, name and muted. The handle stays the same; after a
+    A Pattern Editor clip takes only a name or a mute. Give at least one of start, length, name and muted. The handle stays the same; after a
     move the index path can change, and the result gives the new one. If one argument is
     wrong, nothing changes.
     """
@@ -390,6 +518,7 @@ async def edit_clip(
 async def remove_clip(ctx: Context[LmmsLink], clip: AnyClipArg) -> models.RemovedClip:
     """Remove a clip of any kind from the Song Editor, with its notes. One undo step.
 
+    A Pattern Editor clip cannot be removed: clear it with set_notes and replace [].
     The index paths of later clips on the track move down by one. After undo the clip is
     back, but the clips of that track have new handles: call list_clips again.
     """

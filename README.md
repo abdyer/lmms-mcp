@@ -52,6 +52,7 @@ There is one tool for each control socket method:
 | `get_project_summary` | `add_instrument_track`, `rename_track`, `remove_track` |
 | `list_tracks` | `load_file` |
 | `list_clips` | `add_midi_clip`, `edit_clip`, `remove_clip`, `set_notes` |
+| `list_patterns` | `add_pattern_track`, `add_pattern_clip`, `set_steps` |
 | `get_notes` | `set_param` |
 | `list_plugins` | `set_tempo`, `transport`, `set_loop` |
 | `list_params` | `undo`, `redo` |
@@ -72,6 +73,12 @@ There is one tool for each control socket method:
 - `edit_clip` moves, resizes, renames or mutes a clip of any kind in the Song Editor.
   `remove_clip` removes one. After undo of `remove_clip`, the clips of that track have new
   handles: list them again.
+- The Pattern Editor: `list_patterns` gives the patterns (the pattern tracks) and the
+  Pattern Editor rows. A row path is `pattern_editor/"Kick"`, and its clip n is pattern n,
+  for example `pattern_editor/"Kick"/clips/0`. `add_instrument_track` with
+  `container: "pattern_editor"` adds a row. `add_pattern_track` adds a pattern, and
+  `add_pattern_clip` places it in the song. `set_steps` turns steps on and off and changes
+  the step count. A Pattern Editor clip cannot move, change its length or be removed.
 - `find_files` searches the LMMS sample, SoundFont, GIG and preset folders. `load_file`
   loads a file into the plugin of an instrument track (AudioFileProcessor, SlicerT, Sf2
   Player, GIG Player, PatMan, OpulenZ or ZynAddSubFX). It never changes the plugin. A path
@@ -79,7 +86,8 @@ There is one tool for each control socket method:
   Player and GIG Player stop all audio while the file loads. Set the SoundFont bank and
   patch with `set_param` on the "Bank" and "Patch" knobs.
 - One edit call is one undo step. `undo` acts on the LMMS undo history, which also has
-  your own edits. `add_instrument_track`, `remove_track` and `set_loop` cannot be undone.
+  your own edits. `add_instrument_track`, `add_pattern_track`, `remove_track` and `set_loop` cannot be
+  undone.
 
 ## Develop
 
