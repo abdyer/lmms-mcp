@@ -113,6 +113,10 @@ ClipArg = Annotated[
     str,
     Field(description='A MIDI clip handle or path, for example tracks/"Bass"/clips/0 (clips in timeline order).'),
 ]
+AnyClipArg = Annotated[
+    str,
+    Field(description='A clip handle or path of any kind, for example tracks/"Beat"/clips/1 (clips in timeline order).'),
+]
 Pitch = Annotated[
     int | str,
     Field(description="MIDI number 0-127 or note name, for example 60, C4, F#3 or Bb2 (C4 = 60)."),
@@ -348,6 +352,48 @@ async def add_midi_clip(
     if length is not None:
         params["length"] = ticks(length, "length")
     return models.Clip.from_socket(await call_lmms(ctx, "add_midi_clip", params))
+
+
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def edit_clip(
+    ctx: Context[LmmsLink],
+    clip: AnyClipArg,
+    start: Annotated[
+        float | None, Field(ge=0, description="New start in beats from the song start, for example 16.")
+    ] = None,
+    length: Annotated[
+        float | None,
+        Field(gt=0, description="New length in beats, for example 8. The clip then stops growing to fit its notes."),
+    ] = None,
+    name: Annotated[str | None, Field(description="New clip name. An empty name is allowed.")] = None,
+    muted: Annotated[bool | None, Field(description="true mutes the clip, false unmutes it.")] = None,
+) -> models.Clip:
+    """Move, resize, rename or mute a clip of any kind in the Song Editor. One undo step.
+
+    Give at least one of start, length, name and muted. The handle stays the same; after a
+    move the index path can change, and the result gives the new one. If one argument is
+    wrong, nothing changes.
+    """
+    params: dict[str, Any] = {"clip": clip}
+    if start is not None:
+        params["start"] = ticks(start, "start")
+    if length is not None:
+        params["length"] = ticks(length, "length")
+    if name is not None:
+        params["name"] = name
+    if muted is not None:
+        params["muted"] = muted
+    return models.Clip.from_socket(await call_lmms(ctx, "edit_clip", params))
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def remove_clip(ctx: Context[LmmsLink], clip: AnyClipArg) -> models.RemovedClip:
+    """Remove a clip of any kind from the Song Editor, with its notes. One undo step.
+
+    The index paths of later clips on the track move down by one. After undo the clip is
+    back, but the clips of that track have new handles: call list_clips again.
+    """
+    return models.RemovedClip.from_socket(await call_lmms(ctx, "remove_clip", {"clip": clip}))
 
 
 @mcp.tool(annotations=DESTRUCTIVE)

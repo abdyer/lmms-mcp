@@ -68,6 +68,8 @@ RESULTS: dict[str, Any] = {
     "remove_track": {"removed": {**TRACK, "name": "Bass", "type": "instrument"}},
     "rename_track": {**TRACK_ENTRY, "name": "Sub", "path": 'tracks/"Sub"'},
     "add_midi_clip": CLIP_ENTRY,
+    "edit_clip": {**CLIP_ENTRY, "start": 768, "name": "Fill", "muted": True},
+    "remove_clip": {"removed": CLIP_ENTRY},
     "set_notes": {"clip": {**CLIP, "start": 192, "length": 384}, "added": 1, "removed": 1, "note_count": 2},
     "set_param": {**KNOB, "value": 50, "display": "50%"},
     "set_tempo": {"tempo": 128},
@@ -103,6 +105,13 @@ CALLS = [
     ("rename_track", {"track": "tracks/0", "name": " Pad 2 "}, {"track": "tracks/0", "name": " Pad 2 "}),
     ("add_midi_clip", {"track": "tracks/0", "start": 4}, {"track": "tracks/0", "start": 192}),
     ("add_midi_clip", {"track": "tracks/0", "start": 0.5, "length": 8}, {"track": "tracks/0", "start": 24, "length": 384}),
+    ("edit_clip", {"clip": "c", "muted": False}, {"clip": "c", "muted": False}),
+    (
+        "edit_clip",
+        {"clip": "c", "start": 16, "length": 0.5, "name": "", "muted": True},
+        {"clip": "c", "start": 768, "length": 24, "name": "", "muted": True},
+    ),
+    ("remove_clip", {"clip": "g:clip:2"}, {"clip": "g:clip:2"}),
     (
         "set_notes",
         {"clip": "c", "replace": [{"start": 0.25, "length": 1, "pitch": "C4"}, {"start": 1, "length": 0.5, "pitch": 64, "volume": 150, "pan": -30}]},
@@ -223,6 +232,13 @@ async def test_a_sample_track_gives_volume_pan_and_mixer_channel(client_for, fak
 async def test_remove_track_gives_the_type(client_for, fake):
     removed = (await call(client_for, fake, "remove_track", {"track": "tracks/0"}))["removed"]
     assert removed == {**TRACK, "name": "Bass", "type": "instrument"}
+
+
+async def test_edit_clip_and_remove_clip_give_beats(client_for, fake):
+    edited = await call(client_for, fake, "edit_clip", {"clip": "c", "start": 16})
+    assert (edited["start"], edited["length"], edited["name"], edited["muted"]) == (16, 8, "Fill", True)
+    removed = (await call(client_for, fake, "remove_clip", {"clip": "c"}))["removed"]
+    assert (removed["handle"], removed["kind"], removed["start"], removed["length"]) == ("g:clip:2", "midi", 4, 8)
 
 
 async def test_rename_track_gives_the_track_after_the_change(client_for, fake):
@@ -398,9 +414,9 @@ async def test_every_tool_has_annotations_and_an_output_schema():
     for name in ("get_project_summary", "list_tracks", "list_clips", "get_notes", "list_plugins", "list_params",
                  "find_files"):
         assert by_name[name].annotations.read_only_hint is True
-    for name in ("remove_track", "set_notes"):
+    for name in ("remove_track", "remove_clip", "set_notes"):
         assert by_name[name].annotations.destructive_hint is True
-    for name in ("set_param", "set_tempo", "transport", "rename_track"):
+    for name in ("set_param", "set_tempo", "transport", "rename_track", "edit_clip"):
         assert by_name[name].annotations.idempotent_hint is True
     load = by_name["load_file"].annotations
     assert load.read_only_hint is False
@@ -416,7 +432,8 @@ async def test_descriptions_state_what_cannot_be_undone():
     assert "confirm" in by_name["remove_track"]
     assert "any kind" in by_name["remove_track"]
     assert "Pattern Editor" in by_name["remove_track"]
-    assert "One undo step" in by_name["rename_track"]
+    for name in ("rename_track", "edit_clip", "remove_clip"):
+        assert "One undo step" in by_name[name]
     assert "user's own edit" in by_name["undo"]
     assert "One undo step" in by_name["load_file"]
 

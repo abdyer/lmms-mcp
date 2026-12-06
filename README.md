@@ -51,7 +51,7 @@ There is one tool for each control socket method:
 |---|---|
 | `get_project_summary` | `add_instrument_track`, `rename_track`, `remove_track` |
 | `list_tracks` | `load_file` |
-| `list_clips` | `add_midi_clip`, `set_notes` |
+| `list_clips` | `add_midi_clip`, `edit_clip`, `remove_clip`, `set_notes` |
 | `get_notes` | `set_param` |
 | `list_plugins` | `set_tempo`, `transport`, `set_loop` |
 | `list_params` | `undo`, `redo` |
@@ -69,6 +69,9 @@ There is one tool for each control socket method:
 - `remove_track` removes a track of any kind. Removing a pattern track also deletes that
   pattern's clips in the Pattern Editor. `rename_track` allows a name that another track has;
   then use the handle or the index path.
+- `edit_clip` moves, resizes, renames or mutes a clip of any kind in the Song Editor.
+  `remove_clip` removes one. After undo of `remove_clip`, the clips of that track have new
+  handles: list them again.
 - `find_files` searches the LMMS sample, SoundFont, GIG and preset folders. `load_file`
   loads a file into the plugin of an instrument track (AudioFileProcessor, SlicerT, Sf2
   Player, GIG Player, PatMan, OpulenZ or ZynAddSubFX). It never changes the plugin. A path

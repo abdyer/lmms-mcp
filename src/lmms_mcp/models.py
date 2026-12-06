@@ -248,6 +248,14 @@ class Removed(Result):
     removed: RemovedTrack
 
 
+class RemovedClip(Result):
+    removed: Clip
+
+    @classmethod
+    def from_socket(cls, d: dict[str, Any]) -> RemovedClip:
+        return cls(removed=Clip.from_socket(d["removed"]))
+
+
 class Tempo(Result):
     tempo: int
 
