@@ -37,6 +37,9 @@ TRACK_ENTRY = {
 }
 CLIP_ENTRY = {**CLIP, "index": 0, "kind": "midi", "name": "", "start": 192, "length": 384, "muted": False, "note_count": 2}
 
+AUTO_CLIP = {"handle": "g:clip:8", "path": 'tracks/"Auto"/clips/0'}
+AUTO_TARGET = {"name": "Bass>Volume", "handle": "g:knob:3", "path": 'tracks/"Bass"/knobs/"Volume"'}
+
 # A socket result of each method, in ticks
 RESULTS: dict[str, Any] = {
     "get_project_summary": {
@@ -93,6 +96,27 @@ RESULTS: dict[str, Any] = {
         "on": [0, 4, 8],
     },
     "set_notes": {"clip": {**CLIP, "start": 192, "length": 384}, "added": 1, "removed": 1, "note_count": 2},
+    "add_automation_track": {
+        **{k: v for k, v in TRACK_ENTRY.items() if k not in ("instrument", "volume", "pan", "mixer_channel")},
+        "type": "automation", "name": "Auto", "path": 'tracks/"Auto"', "clip_count": 0,
+    },
+    "add_automation_clip": {**CLIP_ENTRY, **AUTO_CLIP, "kind": "automation", "start": 768, "length": 192},
+    "get_automation": {
+        "clip": {**AUTO_CLIP, "start": 768, "length": 192}, "progression": "cubic", "tension": 1,
+        "min": 0, "max": 200, "targets": [AUTO_TARGET, {"name": "Tempo", "handle": None, "path": None}],
+        "points": [
+            {"start": 0, "value": 100, "out_value": 100, "in_tan": 0, "out_tan": 0.5, "locked_tan": True},
+            {"start": 96, "value": 50, "out_value": 150, "in_tan": -0.25, "out_tan": 0, "locked_tan": False},
+        ],
+    },
+    "set_automation": {
+        "clip": {**AUTO_CLIP, "start": 768, "length": 192}, "added": 2, "removed": 1, "point_count": 3,
+        "progression": "linear", "tension": 0.5,
+    },
+    "set_automation_targets": {
+        "clip": {**AUTO_CLIP, "start": 768, "length": 192}, "min": 0, "max": 200, "targets": [AUTO_TARGET],
+        "linked": 1, "unlinked": 0,
+    },
     "set_param": {**KNOB, "value": 50, "display": "50%"},
     "set_tempo": {"tempo": 128},
     "transport": TRANSPORT,
@@ -171,6 +195,31 @@ CALLS = [
         {"clip": "c", "add": [{"start": 2, "length": 1, "pitch": "Bb2"}], "remove": [{"start": 0, "pitch": "F#3"}]},
         {"clip": "c", "add": [{"start": 96, "length": 48, "key": 46, "volume": 100, "pan": 0}], "remove": [{"start": 0, "key": 54}]},
     ),
+    ("add_automation_track", {}, {}),
+    ("add_automation_track", {"name": "Sweep"}, {"name": "Sweep"}),
+    ("add_automation_clip", {"track": "tracks/1", "start": 16}, {"track": "tracks/1", "start": 768}),
+    ("add_automation_clip", {"track": "t", "start": 0.5, "length": 32}, {"track": "t", "start": 24, "length": 1536}),
+    ("get_automation", {"clip": "g:clip:8"}, {"clip": "g:clip:8"}),
+    (
+        "set_automation",
+        {"clip": "c", "replace": [{"start": 0, "value": 20}, {"start": 2, "value": 180.5, "out_value": 60}],
+         "progression": "linear", "tension": 0.5},
+        {"clip": "c", "replace": [{"start": 0, "value": 20}, {"start": 96, "value": 180.5, "out_value": 60}],
+         "progression": "linear", "tension": 0.5},
+    ),
+    (
+        "set_automation",
+        {"clip": "c", "remove": [1, 0.25], "add": [{"start": 1, "value": 10, "in_tan": 0, "out_tan": 24}]},
+        {"clip": "c", "remove": [48, 12], "add": [{"start": 48, "value": 10, "in_tan": 0, "out_tan": 0.5}]},
+    ),
+    ("set_automation", {"clip": "c", "replace": []}, {"clip": "c", "replace": []}),
+    ("set_automation", {"clip": "c", "progression": "cubic"}, {"clip": "c", "progression": "cubic"}),
+    (
+        "set_automation_targets",
+        {"clip": "c", "add": ['tracks/"Bass"/knobs/"Volume"']},
+        {"clip": "c", "add": ['tracks/"Bass"/knobs/"Volume"']},
+    ),
+    ("set_automation_targets", {"clip": "c", "remove": ["g:knob:3"], "add": ["k"]}, {"clip": "c", "remove": ["g:knob:3"], "add": ["k"]}),
     ("set_param", {"knob": "k", "value": 0.5}, {"knob": "k", "value": 0.5}),
     ("set_param", {"knob": "k", "value": 3}, {"knob": "k", "value": 3}),
     ("set_param", {"knob": "k", "value": True}, {"knob": "k", "value": True}),
@@ -302,6 +351,38 @@ async def test_set_steps_and_add_pattern_clip_give_beats(client_for, fake):
     assert (track["type"], track["pattern"], track["container"]) == ("pattern", 1, "song")
 
 
+async def test_automation_tools_give_beats(client_for, fake):
+    track = await call(client_for, fake, "add_automation_track")
+    assert (track["type"], track["name"]) == ("automation", "Auto")
+    clip = await call(client_for, fake, "add_automation_clip", {"track": "t", "start": 16})
+    assert (clip["kind"], clip["start"], clip["length"]) == ("automation", 16, 4)
+    changed = await call(client_for, fake, "set_automation", {"clip": "c", "replace": []})
+    assert changed["clip"]["start"] == 16
+    assert (changed["added"], changed["removed"], changed["point_count"]) == (2, 1, 3)
+    assert (changed["progression"], changed["tension"]) == ("linear", 0.5)
+    linked = await call(client_for, fake, "set_automation_targets", {"clip": "c", "add": ["k"]})
+    assert (linked["clip"]["length"], linked["linked"], linked["max"]) == (4, 1, 200)
+    assert linked["targets"] == [AUTO_TARGET]
+
+
+async def test_get_automation_gives_beats_and_tangents_per_beat(client_for, fake):
+    a = await call(client_for, fake, "get_automation", {"clip": "c"})
+    assert (a["clip"]["start"], a["clip"]["length"]) == (16, 4)
+    assert (a["progression"], a["tension"], a["min"], a["max"]) == ("cubic", 1, 0, 200)
+    assert a["targets"][1] == {"name": "Tempo", "handle": None, "path": None}
+    first, second = a["points"]
+    assert first == {"start": 0, "value": 100, "out_value": 100, "in_tan": 0, "out_tan": 24, "locked_tan": True}
+    assert (second["start"], second["value"], second["out_value"], second["in_tan"]) == (2, 50, 150, -12)
+
+
+async def test_a_tangent_read_by_get_automation_goes_back_unchanged(client_for, fake):
+    point = (await call(client_for, fake, "get_automation", {"clip": "c"}))["points"][1]
+    point = {k: point[k] for k in ("start", "value", "out_value", "in_tan", "out_tan")}
+    await call(client_for, fake, "set_automation", {"clip": "c", "add": [point]})
+    sent = fake.sent[-1]["params"]["add"][0]
+    assert sent == {k: v for k, v in RESULTS["get_automation"]["points"][1].items() if k != "locked_tan"}
+
+
 async def test_rename_track_gives_the_track_after_the_change(client_for, fake):
     t = await call(client_for, fake, "rename_track", {"track": "g:track:1", "name": "Sub"})
     assert (t["handle"], t["path"], t["name"]) == ("g:track:1", 'tracks/"Sub"', "Sub")
@@ -356,6 +437,9 @@ async def test_a_new_key_from_lmms_reaches_the_model(client_for, fake):
         ("set_notes", {"clip": "c", "add": [{"start": 0, "length": 1, "pitch": "H4"}]}, "Param 'add[0].pitch' is 'H4', which is not a note name"),
         ("set_notes", {"clip": "c", "add": [{"start": 0, "length": 1, "pitch": 128}]}, "from 0 (C-1) to 127 (G9)"),
         ("set_notes", {"clip": "c", "remove": [{"start": 0.1, "pitch": 60}]}, "Param 'remove[0].start'"),
+        ("add_automation_clip", {"track": "t", "start": 0, "length": 0.3}, "Param 'length'"),
+        ("set_automation", {"clip": "c", "add": [{"start": 0.01, "value": 1}]}, "Param 'add[0].start'"),
+        ("set_automation", {"clip": "c", "remove": [0, 0.1]}, "Param 'remove[1]'"),
     ],
 )
 async def test_a_bad_value_is_a_tool_error_and_sends_nothing(client_for, fake, tool, arguments, text):
@@ -372,6 +456,24 @@ async def test_an_argument_out_of_range_is_refused_by_the_schema(client_for, fak
         result = await client.call_tool("set_notes", {"clip": "c", "add": [{"start": 0, "length": 1, "pitch": 60, "volume": 201}]})
     assert result.is_error
     assert fake.sent == []
+
+
+async def test_the_schema_refuses_a_bad_progression_or_tension(client_for, fake):
+    async with client_for() as client:
+        for arguments in ({"clip": "c", "progression": "smooth"}, {"clip": "c", "tension": 1.5},
+                          {"clip": "c", "add": [{"start": 0, "value": 1, "curve": 2}]}):
+            result = await client.call_tool("set_automation", arguments)
+            assert result.is_error, arguments
+    assert fake.sent == []
+
+
+async def test_a_point_error_reaches_the_model_in_beats(client_for, fake):
+    fake.script = [FakeError(-32602, "remove[1]: No point has start 7.",
+                             {"reason": "point_not_found", "param": "remove", "index": 1, "start": 96})]
+    async with client_for() as client:
+        result = await client.call_tool("set_automation", {"clip": "c", "remove": [0, 2]})
+    assert result.is_error
+    assert "remove[1]: this clip has no point at beat 2. Nothing changed." in result.content[0].text
 
 
 async def test_a_socket_error_reaches_the_model_in_beats(client_for, fake):
@@ -473,9 +575,9 @@ async def test_every_tool_has_annotations_and_an_output_schema():
         assert tool.annotations.open_world_hint is False
         assert tool.output_schema is not None, tool.name
     for name in ("get_project_summary", "list_tracks", "list_clips", "get_notes", "list_plugins", "list_params",
-                 "find_files", "list_patterns"):
+                 "find_files", "list_patterns", "get_automation"):
         assert by_name[name].annotations.read_only_hint is True
-    for name in ("remove_track", "remove_clip", "set_notes"):
+    for name in ("remove_track", "remove_clip", "set_notes", "set_automation"):
         assert by_name[name].annotations.destructive_hint is True
     for name in ("set_param", "set_tempo", "transport", "rename_track", "edit_clip", "set_steps"):
         assert by_name[name].annotations.idempotent_hint is True
@@ -488,12 +590,14 @@ async def test_every_tool_has_annotations_and_an_output_schema():
 async def test_descriptions_state_what_cannot_be_undone():
     listed, _ = await tools()
     by_name = {t.name: t.description for t in listed}
-    for name in ("add_instrument_track", "add_pattern_track", "remove_track", "set_loop"):
+    for name in ("add_instrument_track", "add_pattern_track", "add_automation_track", "set_automation_targets",
+                 "remove_track", "set_loop"):
         assert "cannot be undone" in by_name[name]
     assert "confirm" in by_name["remove_track"]
     assert "any kind" in by_name["remove_track"]
     assert "Pattern Editor" in by_name["remove_track"]
-    for name in ("rename_track", "edit_clip", "remove_clip", "add_pattern_clip", "set_steps"):
+    for name in ("rename_track", "edit_clip", "remove_clip", "add_pattern_clip", "set_steps",
+                 "add_automation_clip", "set_automation"):
         assert "One undo step" in by_name[name]
     assert "user's own edit" in by_name["undo"]
     assert "One undo step" in by_name["load_file"]
@@ -505,6 +609,18 @@ async def test_the_load_file_description_states_the_rules():
     for words in ("never changes", "stop all audio", '"Bank" and "Patch"', "set_param", "General MIDI",
                   "knob handles are invalid"):
         assert words in text, words
+
+
+async def test_the_automation_descriptions_state_the_rules():
+    listed, _ = await tools()
+    by_name = {t.name: t.description for t in listed}
+    for name in ("get_automation", "set_automation"):
+        for words in ("stored units per beat", "log scale stores linear values"):
+            assert words in by_name[name], (name, words)
+    assert 'progression "cubic"' in by_name["set_automation"]
+    assert "knob's own units" in by_name["set_automation"]
+    for words in ("adds a point at 0", "same range and scale", "range 0 to 1"):
+        assert words in by_name["set_automation_targets"], words
 
 
 async def test_the_primer_is_there_and_short():

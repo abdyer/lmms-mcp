@@ -134,6 +134,8 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
         return f"{message} Use a handle or an index. Matches: {_matches(matches)}"
     if code == INVALID_PARAMS and reason in _NOTE_TEXTS:
         return _note_text(reason, message, data)
+    if code == INVALID_PARAMS and reason in _POINT_TEXTS:
+        return _point_text(reason, message, data)
     if code == INVALID_PARAMS and reason == "empty_loop":
         return (
             f"The loop end (beat {_beats(data.get('end'))}) must be after the loop begin "
@@ -177,6 +179,17 @@ _NOTE_TEXTS = {
     "Remove that note in the same call, or use another start or pitch.",
 }
 
+# Automation point errors: the socket gives ticks, the model uses beats
+_POINT_TEXTS = {
+    "point_not_found": "{entry}: this clip has no point at beat {start}. Nothing changed. "
+    "Call get_automation to see the points.",
+    "duplicate_point": "{entry}: another point is at beat {start}. Nothing changed. "
+    "Remove that point in the same call, or use another start.",
+    "points_out_of_range": "The point at beat {start} is not in the range of the new knob ({min} to {max}). "
+    "Nothing changed. Move the point into that range with set_automation first, or link a knob "
+    "with the range of the clip.",
+}
+
 # A next step for reasons whose socket message says what is wrong, but not what to do
 _HINTS = {
     "bad_note": "Nothing changed.",
@@ -191,6 +204,10 @@ _HINTS = {
     "wrong_clip_kind": "Use a clip of the kind that the tool names (see list_clips or list_patterns).",
     "fixed_clip": "Nothing changed. The Pattern Editor has one clip for each pattern on each row.",
     "bad_step": "Nothing changed. Call list_patterns to see the step count.",
+    "bad_point": "Nothing changed. Call get_automation to see the range and the points.",
+    "target_not_found": "Nothing changed. Call get_automation to see the linked knobs (targets).",
+    "range_mismatch": "Nothing changed. One clip controls only knobs with the same range and scale: "
+    "use another automation clip for this knob.",
     "unknown_plugin": "Call list_plugins and use a name from it.",
     "no_params": "Nothing changed. Give at least one argument.",
     "not_absolute": "Nothing changed. Give an absolute path.",
@@ -220,6 +237,16 @@ def _note_text(reason: str, message: str, data: dict[str, Any]) -> str:
     key = data.get("key")
     pitch = f"{key} ({_note_name(key)})" if isinstance(key, int) else str(key)
     text = _NOTE_TEXTS[reason].format(entry=entry, start=_beats(data.get("start")), pitch=pitch)
+    return f"{text} (LMMS said: {message})"
+
+
+def _point_text(reason: str, message: str, data: dict[str, Any]) -> str:
+    param = data.get("param", "point")
+    index = data.get("index")
+    entry = f"{param}[{index}]" if index is not None else str(param)
+    text = _POINT_TEXTS[reason].format(
+        entry=entry, start=_beats(data.get("start")), min=data.get("min"), max=data.get("max")
+    )
     return f"{text} (LMMS said: {message})"
 
 

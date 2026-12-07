@@ -57,6 +57,7 @@ There is one tool for each control socket method:
 | `list_plugins` | `set_tempo`, `transport`, `set_loop` |
 | `list_params` | `undo`, `redo` |
 | `find_files` | `save_project` |
+| `get_automation` | `add_automation_track`, `add_automation_clip`, `set_automation`, `set_automation_targets` |
 
 - Positions and lengths are in **beats**, where one beat is one quarter note. In 4/4 a
   bar is 4 beats. Steps of 1/48 beat are allowed. A value with 4 or more decimals, such as
@@ -79,6 +80,14 @@ There is one tool for each control socket method:
   `container: "pattern_editor"` adds a row. `add_pattern_track` adds a pattern, and
   `add_pattern_clip` places it in the song. `set_steps` turns steps on and off and changes
   the step count. A Pattern Editor clip cannot move, change its length or be removed.
+- Automation: `add_automation_track` adds an automation track, and `add_automation_clip`
+  adds a clip to it. `set_automation_targets` links knobs to the clip and unlinks them. All
+  knobs of one clip must have the same range and scale. A link to a clip with no points adds
+  a point at 0 with the knob's value. `set_automation` changes the points, the progression
+  (`discrete`, `linear` or `cubic`) and the tension. A point start is in beats from the clip
+  start, and a value is in the knob's own units. The tangents `in_tan` and `out_tan` need
+  the progression `cubic` and are in stored units per beat. A knob with a log scale stores
+  linear values, so its tangents are not in the knob's units.
 - `find_files` searches the LMMS sample, SoundFont, GIG and preset folders. `load_file`
   loads a file into the plugin of an instrument track (AudioFileProcessor, SlicerT, Sf2
   Player, GIG Player, PatMan, OpulenZ or ZynAddSubFX). It never changes the plugin. A path
@@ -86,8 +95,8 @@ There is one tool for each control socket method:
   Player and GIG Player stop all audio while the file loads. Set the SoundFont bank and
   patch with `set_param` on the "Bank" and "Patch" knobs.
 - One edit call is one undo step. `undo` acts on the LMMS undo history, which also has
-  your own edits. `add_instrument_track`, `add_pattern_track`, `remove_track` and `set_loop` cannot be
-  undone.
+  your own edits. `add_instrument_track`, `add_pattern_track`, `add_automation_track`,
+  `set_automation_targets`, `remove_track` and `set_loop` cannot be undone.
 
 ## Develop
 

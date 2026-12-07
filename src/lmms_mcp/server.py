@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import models
 from .errors import BridgeError
 from .link import LmmsLink
-from .units import to_key, to_ticks
+from .units import TICKS_PER_BEAT, to_key, to_ticks
 
 INSTRUCTIONS = """\
 Controls a running LMMS (a music program) through its local control socket. \
@@ -56,8 +56,8 @@ Normal order: get_project_summary, then list_tracks, list_clips, get_notes or \
 list_params, then edit. Call list_plugins before add_instrument_track, and \
 list_params before set_param. One edit call is one undo step. undo acts on the \
 shared LMMS undo history, which also holds the user's own edits. \
-add_instrument_track, add_pattern_track, remove_track and set_loop cannot be undone; \
-ask the user before you remove a track.
+The add_*_track tools, set_automation_targets, remove_track and set_loop cannot be \
+undone; ask the user before you remove a track.
 """
 
 
@@ -118,6 +118,10 @@ ClipArg = Annotated[
         'or pattern_editor/"Kick"/clips/0 (clip n is pattern n).'
     ),
 ]
+AutomationClipArg = Annotated[
+    str,
+    Field(description='An automation clip handle or path, for example tracks/"Filter sweep"/clips/0.'),
+]
 AnyClipArg = Annotated[
     str,
     Field(description='A clip handle or path of any kind, for example tracks/"Beat"/clips/1 (clips in timeline order).'),
@@ -158,6 +162,42 @@ class NoteSpot(BaseModel):
 
     start: Annotated[float, Field(ge=0, description="Beats from the clip start of the note to remove, for example 2.")]
     pitch: Pitch
+
+
+class PointIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: Annotated[float, Field(ge=0, description="Beats from the clip start, for example 0 or 2.5.")]
+    value: Annotated[
+        float, Field(description="The value in the knob's own units, from min to max of get_automation.")
+    ]
+    out_value: Annotated[
+        float | None,
+        Field(description="Optional value just after the point, for a jump. Default: value."),
+    ] = None
+    in_tan: Annotated[
+        float | None,
+        Field(description="Optional slope into the point, in stored units per beat. Needs out_tan and cubic."),
+    ] = None
+    out_tan: Annotated[
+        float | None,
+        Field(description="Optional slope out of the point, in stored units per beat. Needs in_tan and cubic."),
+    ] = None
+
+
+def points_to_socket(points: list[PointIn], param: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for i, p in enumerate(points):
+        point: dict[str, Any] = {"start": ticks(p.start, f"{param}[{i}].start"), "value": p.value}
+        if p.out_value is not None:
+            point["out_value"] = p.out_value
+        # The socket checks that both are there; send what the model gave
+        if p.in_tan is not None:
+            point["in_tan"] = p.in_tan / TICKS_PER_BEAT
+        if p.out_tan is not None:
+            point["out_tan"] = p.out_tan / TICKS_PER_BEAT
+        out.append(point)
+    return out
 
 
 def notes_to_socket(notes: list[NoteIn], param: str) -> list[dict[str, Any]]:
@@ -238,6 +278,18 @@ async def get_notes(ctx: Context[LmmsLink], clip: ClipArg) -> models.Notes:
     Note start is in beats from the clip start; length is in beats.
     """
     return models.Notes.from_socket(await call_lmms(ctx, "get_notes", {"clip": clip}))
+
+
+@mcp.tool(annotations=READ)
+async def get_automation(ctx: Context[LmmsLink], clip: AutomationClipArg) -> models.Automation:
+    """Get an automation clip: its progression, tension, value range, linked knobs and points.
+
+    Call this before set_automation. Point start is in beats from the clip start. Values are
+    in the units of the first linked knob, from min to max. Tangents (in_tan, out_tan) are
+    in stored units per beat. A knob with a log scale stores linear values, so its tangents
+    are not in the knob's units. A target with no path is a knob outside the tracks (the tempo).
+    """
+    return models.Automation.from_socket(await call_lmms(ctx, "get_automation", {"clip": clip}))
 
 
 @mcp.tool(annotations=READ)
@@ -480,6 +532,115 @@ async def set_steps(
     if steps is not None:
         params["steps"] = steps
     return models.Clip.from_socket(await call_lmms(ctx, "set_steps", params))
+
+
+@mcp.tool(annotations=EDIT)
+async def add_automation_track(
+    ctx: Context[LmmsLink],
+    name: Annotated[
+        str | None,
+        Field(description='Optional name. It must contain a character that is not a space. Default: "Automation track".'),
+    ] = None,
+) -> models.Track:
+    """Add an automation track at the end of the Song Editor. This cannot be undone with undo.
+
+    Then add a clip with add_automation_clip.
+    """
+    params = {"name": name} if name is not None else {}
+    return models.Track.model_validate(await call_lmms(ctx, "add_automation_track", params))
+
+
+@mcp.tool(annotations=EDIT)
+async def add_automation_clip(
+    ctx: Context[LmmsLink],
+    track: Annotated[str, Field(description='An automation track handle or path, for example tracks/"Automation track".')],
+    start: Annotated[float, Field(ge=0, description="Beats from the song start, for example 16 for bar 5 in 4/4.")],
+    length: Annotated[
+        float | None,
+        Field(gt=0, description="Optional length in beats, for example 32. Omit to grow with the points."),
+    ] = None,
+) -> models.Clip:
+    """Add an empty automation clip to an automation track in the Song Editor. One undo step.
+
+    Then link knobs with set_automation_targets and add points with set_automation.
+    """
+    params: dict[str, Any] = {"track": track, "start": ticks(start, "start")}
+    if length is not None:
+        params["length"] = ticks(length, "length")
+    return models.Clip.from_socket(await call_lmms(ctx, "add_automation_clip", params))
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def set_automation(
+    ctx: Context[LmmsLink],
+    clip: AutomationClipArg,
+    replace: Annotated[
+        list[PointIn] | None,
+        Field(description="All the points of the clip; every other point goes. [] clears the clip."),
+    ] = None,
+    add: Annotated[
+        list[PointIn] | None,
+        Field(description='Points to add, for example [{"start": 0, "value": 20}, {"start": 4, "value": 180}]. Not with replace.'),
+    ] = None,
+    remove: Annotated[
+        list[float] | None,
+        Field(description="Starts in beats of the points to remove, for example [2, 4.5]. Not with replace."),
+    ] = None,
+    progression: Annotated[
+        Literal["discrete", "linear", "cubic"] | None,
+        Field(description="Optional: discrete (steps), linear, or cubic (smooth; needed for tangents)."),
+    ] = None,
+    tension: Annotated[
+        float | None, Field(ge=0, le=1, description="Optional tension of a cubic curve, 0 to 1.")
+    ] = None,
+) -> models.AutomationChanged:
+    """Change the points, progression or tension of an automation clip. One undo step.
+
+    Give `replace`, or `add` and/or `remove`. Removes happen before adds, so to change a
+    point, remove it and add it in one call. Values are in the knob's own units (see
+    get_automation). Tangents need progression "cubic" and are in stored units per beat;
+    a knob with a log scale stores linear values. If one entry is wrong, nothing changes.
+    """
+    params: dict[str, Any] = {"clip": clip}
+    if replace is not None:
+        params["replace"] = points_to_socket(replace, "replace")
+    if add is not None:
+        params["add"] = points_to_socket(add, "add")
+    if remove is not None:
+        params["remove"] = [ticks(start, f"remove[{i}]") for i, start in enumerate(remove)]
+    if progression is not None:
+        params["progression"] = progression
+    if tension is not None:
+        params["tension"] = tension
+    return models.AutomationChanged.from_socket(await call_lmms(ctx, "set_automation", params))
+
+
+@mcp.tool(annotations=EDIT)
+async def set_automation_targets(
+    ctx: Context[LmmsLink],
+    clip: AutomationClipArg,
+    add: Annotated[
+        list[str] | None,
+        Field(description='Knob handles or paths from list_params to link, for example [\'tracks/"Bass"/knobs/"Volume"\'].'),
+    ] = None,
+    remove: Annotated[
+        list[str] | None,
+        Field(description="Knob handles or paths to unlink, as get_automation gives them in targets."),
+    ] = None,
+) -> models.AutomationTargets:
+    """Link knobs to an automation clip, or unlink them. This cannot be undone with undo.
+
+    Give at least one of add and remove. Removes happen before adds. All knobs of one clip
+    must have the same range and scale. A link to a clip with no points adds a point at 0
+    with the knob's value. An unlink of the last knob moves the points into the range 0 to 1.
+    If one entry is wrong, nothing changes.
+    """
+    params: dict[str, Any] = {"clip": clip}
+    if add is not None:
+        params["add"] = add
+    if remove is not None:
+        params["remove"] = remove
+    return models.AutomationTargets.from_socket(await call_lmms(ctx, "set_automation_targets", params))
 
 
 @mcp.tool(annotations=IDEMPOTENT_EDIT)

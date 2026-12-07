@@ -154,6 +154,16 @@ REASONS = {
     (-32010, "path_not_found"): ('Nothing matches "Bas".', {"names": ["Bass"]}),
     (-32602, "ambiguous_path"): ("Two tracks match.", {"matches": [{"index": 0, "handle": "g:track:1"}]}),
     (-32012, "fixed_clip"): ("A Pattern Editor clip cannot be removed.", {"param": "clip"}),
+    (-32602, "bad_point"): ("add[0]: 'value' must be a number.", {"param": "add", "index": 0}),
+    (-32602, "point_not_found"): ("remove[1]: No point has start 7.", {"param": "remove", "index": 1, "start": 7}),
+    (-32602, "duplicate_point"): ("add[0]: Another point has start 96.", {"param": "add", "index": 0, "start": 96}),
+    (-32602, "points_out_of_range"): (
+        "The point at 0 is not in the range of the knob (-100 to 100).",
+        {"param": "add", "start": 0, "min": -100, "max": 100},
+    ),
+    (-32602, "target_not_found"): ("remove[0]: this knob is not linked to the clip.", {"param": "remove", "index": 0}),
+    (-32602, "range_mismatch"): ("add[0]: the range of this knob is not the range of the clip.",
+                                 {"param": "add", "index": 0, "min": 0, "max": 200}),
     (-32602, "bad_step"): ("on[1]: a step must be a whole number from 0 to 15.", {"param": "on", "index": 1, "steps": 16}),
 }
 
@@ -177,6 +187,27 @@ def test_note_errors_give_beats_and_note_names():
     t = text(-32602, "add[2]: another note has start 24 and key 60.",
              {"reason": "duplicate_note", "param": "add", "index": 2, "start": 24, "key": 60})
     assert t.startswith("add[2]: another note is at beat 0.5 with pitch 60 (C4). Nothing changed.")
+
+
+def test_point_errors_give_beats():
+    t = text(-32602, "remove[1]: No point has start 7.",
+             {"reason": "point_not_found", "param": "remove", "index": 1, "start": 96})
+    assert t.startswith("remove[1]: this clip has no point at beat 2. Nothing changed.")
+    assert "get_automation" in t
+    t = text(-32602, "add[0]: Another point has start 24.",
+             {"reason": "duplicate_point", "param": "add", "index": 0, "start": 24})
+    assert t.startswith("add[0]: another point is at beat 0.5. Nothing changed.")
+    t = text(-32602, "The point at 96 is not in the range of the knob (-100 to 100).",
+             {"reason": "points_out_of_range", "param": "add", "start": 96, "min": -100, "max": 100})
+    assert t.startswith("The point at beat 2 is not in the range of the new knob (-100 to 100). Nothing changed.")
+
+
+def test_automation_target_errors_say_what_to_do():
+    t = text(-32602, "add[0]: the range does not match.", {"reason": "range_mismatch", "param": "add", "index": 0,
+                                                           "min": 0, "max": 200})
+    assert "another automation clip" in t
+    assert "min: 0; max: 200" in t
+    assert "get_automation" in text(-32602, "Not linked.", {"reason": "target_not_found", "param": "remove"})
 
 
 def test_an_empty_loop_gives_beats():

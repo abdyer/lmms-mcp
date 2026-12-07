@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from .units import note_name, to_beats
+from .units import TICKS_PER_BEAT, note_name, to_beats
 
 
 class Result(BaseModel):
@@ -293,6 +293,80 @@ class PatternList(Result):
             patterns=[Pattern.from_socket(p) for p in d["patterns"]],
             rows=[PatternRow.from_socket(r) for r in d["rows"]],
         )
+
+
+class AutomationTarget(Result):
+    name: str
+    # None for a knob that no track holds, for example the tempo
+    handle: str | None
+    path: str | None
+
+
+class AutomationPoint(Result):
+    start: float
+    value: float
+    out_value: float
+    # Stored units per beat (the socket gives stored units per tick)
+    in_tan: float
+    out_tan: float
+    locked_tan: bool
+
+    @classmethod
+    def from_socket(cls, d: dict[str, Any]) -> AutomationPoint:
+        return cls.model_validate(
+            {
+                **d,
+                "start": to_beats(d["start"]),
+                "in_tan": d["in_tan"] * TICKS_PER_BEAT,
+                "out_tan": d["out_tan"] * TICKS_PER_BEAT,
+            }
+        )
+
+
+class Automation(Result):
+    clip: ClipPlace
+    progression: str
+    tension: float
+    min: float
+    max: float
+    targets: list[AutomationTarget]
+    points: list[AutomationPoint]
+
+    @classmethod
+    def from_socket(cls, d: dict[str, Any]) -> Automation:
+        return cls.model_validate(
+            {
+                **d,
+                "clip": ClipPlace.from_socket(d["clip"]),
+                "points": [AutomationPoint.from_socket(p) for p in d["points"]],
+            }
+        )
+
+
+class AutomationChanged(Result):
+    clip: ClipPlace
+    added: int
+    removed: int
+    point_count: int
+    progression: str
+    tension: float
+
+    @classmethod
+    def from_socket(cls, d: dict[str, Any]) -> AutomationChanged:
+        return cls.model_validate({**d, "clip": ClipPlace.from_socket(d["clip"])})
+
+
+class AutomationTargets(Result):
+    clip: ClipPlace
+    min: float
+    max: float
+    targets: list[AutomationTarget]
+    linked: int
+    unlinked: int
+
+    @classmethod
+    def from_socket(cls, d: dict[str, Any]) -> AutomationTargets:
+        return cls.model_validate({**d, "clip": ClipPlace.from_socket(d["clip"])})
 
 
 class RemovedClip(Result):
