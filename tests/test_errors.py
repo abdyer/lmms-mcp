@@ -156,6 +156,16 @@ REASONS = {
     (-32010, "wrong_kind"): ("This handle is not a track.", {"handle": "g:knob:1"}),
     (-32010, "path_not_found"): ('Nothing matches "Bas".', {"names": ["Bass"]}),
     (-32602, "ambiguous_path"): ("Two tracks match.", {"matches": [{"index": 0, "handle": "g:track:1"}]}),
+    (-32012, "no_device_list"): (
+        "The MIDI driver 'JACK' has no device list, so a track cannot choose a device. The track receives "
+        'from all MIDI inputs when its knob "Receive MIDI-events" is on: use set_param on that knob, and on '
+        '"Input channel" to choose a channel.',
+        {"driver": "JACK"},
+    ),
+    (-32602, "unknown_midi_device"): (
+        "There is no MIDI input device named 'apc'.",
+        {"param": "inputs", "index": 0, "name": "apc", "valid": ["APC Key 25:APC Key 25"]},
+    ),
     (-32012, "fixed_clip"): ("A Pattern Editor clip cannot be removed.", {"param": "clip"}),
     (-32602, "bad_point"): ("add[0]: 'value' must be a number.", {"param": "add", "index": 0}),
     (-32602, "point_not_found"): ("remove[1]: No point has start 7.", {"param": "remove", "index": 1, "start": 7}),
@@ -303,3 +313,15 @@ def test_file_errors_say_what_to_do():
     assert "find_files" in text(-32602, "The file does not exist.", {"reason": "file_not_found"})
     assert "Nothing changed." in text(-32602, "Bad.", {"reason": "bad_file"})
     assert "call undo" in text(-32012, "Did not load.", {"reason": "load_failed"})
+
+
+def test_midi_device_errors_say_what_to_do():
+    t = text(-32602, "There is no MIDI input device named 'apc'.",
+             {"reason": "unknown_midi_device", "param": "inputs", "index": 0, "name": "apc",
+              "valid": ["APC Key 25:APC Key 25", "IAC Driver:Bus 1"]})
+    assert "list_midi_devices" in t
+    assert "valid: APC Key 25:APC Key 25, IAC Driver:Bus 1" in t
+    t = text(-32012, "The MIDI driver 'JACK' has no device list. Use set_param on \"Receive MIDI-events\" "
+             "and on \"Input channel\".", {"reason": "no_device_list", "driver": "JACK"})
+    assert "set_param" in t and "Receive MIDI-events" in t and "Input channel" in t
+    assert "Nothing changed." in t

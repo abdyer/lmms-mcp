@@ -248,6 +248,8 @@ _HINTS = {
     "and cannot come back with undo.",
     "already_automated": "Nothing changed.",
     "unsupported_knob": "Nothing changed. Link a number knob (type float or int).",
+    "no_device_list": "Nothing changed.",
+    "unknown_midi_device": "Nothing changed. Use a full name from list_midi_devices, with the same case.",
     "controller_loop": "Nothing changed. Link a knob that is not on this effect, and not on an effect that "
     "controls this one.",
 }

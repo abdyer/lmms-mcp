@@ -83,6 +83,16 @@ class Instrument(Result):
     display_name: str
 
 
+class TrackMidi(Result):
+    receive: bool
+    send: bool
+    # Device choices only, sorted by name
+    inputs: list[str]
+    outputs: list[str]
+    # The device that the track has automatically now, or None
+    automatic_input: str | None = None
+
+
 class Track(Ref):
     index: int
     type: str
@@ -102,6 +112,8 @@ class Track(Ref):
     mixer_channel: int | None = None
     # Instrument and sample tracks: the number of effects in the chain
     effect_count: int | None = None
+    # Instrument tracks and Pattern Editor rows: the MIDI device choices
+    midi: TrackMidi | None = None
 
 
 class TrackList(Result):
@@ -547,3 +559,20 @@ class ControllerTargets(Result):
 class Saved(Result):
     file: str
     modified: bool
+
+
+class MidiInput(Result):
+    name: str
+    # True for the device that the LMMS setting gives to the track with the focus
+    automatic: bool
+
+
+class MidiOutput(Result):
+    name: str
+
+
+class MidiDevices(Result):
+    driver: str
+    has_device_list: bool
+    inputs: list[MidiInput]
+    outputs: list[MidiOutput]

@@ -3,8 +3,8 @@
 An MCP server that lets an MCP client (for example Claude Code) control a running
 [LMMS](https://lmms.io) through the LMMS local control socket. You hear each change
 live: the model can add instrument tracks, write MIDI clips, turn knobs, add effects,
-route mixer channels, duck a bass under a kick, change the tempo, play and loop the song,
-undo, and save.
+route mixer channels, duck a bass under a kick, connect tracks to MIDI devices, change the
+tempo, play and loop the song, undo, and save.
 
 **Status: work in progress.** The control socket is not in LMMS yet. It is proposed in a
 pull request to LMMS/lmms. Until it is merged, build LMMS from the `control-socket`
@@ -63,6 +63,7 @@ There is one tool for each control socket method:
 | `list_mixer_channels` | `add_mixer_channel`, `rename_mixer_channel`, `move_mixer_channel`, `remove_mixer_channel` |
 | | `add_send`, `remove_send` |
 | | `set_controller_targets` |
+| `list_midi_devices` | `set_midi_devices` |
 
 - Positions and lengths are in **beats**, where one beat is one quarter note. In 4/4 a
   bar is 4 beats. Steps of 1/48 beat are allowed. A value with 4 or more decimals, such as
@@ -122,6 +123,35 @@ There is one tool for each control socket method:
   a negative "Modulation amount". `set_param` on a linked knob is an error. A link has no
   undo step; the model asks you before it takes over a knob that another controller (for
   example your MIDI controller) controls.
+- MIDI devices: `list_midi_devices` gives the MIDI inputs and outputs that LMMS knows, by
+  their full names, for example `APC Key 25:APC Key 25`. `set_midi_devices` chooses the
+  devices of an instrument track or a Pattern Editor row, and `list_tracks` shows them in
+  `midi`. Each list replaces the full set of its direction, so the model reads the track
+  first to keep the other devices. `[]` removes all devices and leaves the switch on.
+  - Remove devices with `set_midi_devices`, not with the "Receive MIDI-events" or "Send
+    MIDI-events" switch. A switch that goes off forgets the devices, and undo does not bring
+    them back. After that, a redo of an earlier device step also gives no device.
+  - LMMS reads the device list only when it starts, and the list can also have devices that
+    are not connected. Connect a device before you start LMMS. A device that is not in the
+    list when a song loads is lost at the next save.
+  - The device that LMMS gives automatically (Settings > MIDI) also plays the track whose
+    piano has the focus. It shows as `automatic: true` and in `automatic_input`. To prevent
+    a second sound, give the other tracks another "Input channel", or change that setting.
+    No tool changes it.
+  - On macOS, a device whose name is not ASCII is in the list, but its notes do not arrive.
+  - A driver with no device list (JACK, ALSA Raw, sndio) gives `has_device_list: false`.
+    Then a track gets all MIDI inputs: use `set_param` on "Receive MIDI-events" and
+    "Input channel".
+- A pad of a pad controller can play one track, for example a clap on pad 2:
+  1. `list_midi_devices`, and use the full name of the input.
+  2. `set_midi_devices` with the pad track and `inputs: [that name]`.
+  3. `list_params` on the track one time, then `set_param` on "Input channel",
+     "Base velocity", "First note", "Last note" and "Base note". Give all three notes the
+     pad's note number.
+
+  On the APC Key 25 (the first model), the pads send notes 0 to 39 on channel 1, and the
+  keys send on channel 2. A pad always sends velocity 127. Set "Base velocity" to 127,
+  because with the default 63 a pad is two times as loud as normal.
 - One edit call is one undo step. `undo` acts on the LMMS undo history, which also has
   your own edits. `add_instrument_track`, `add_pattern_track`, `add_automation_track`,
   `set_automation_targets`, `set_controller_targets`, `remove_track`, `set_loop`, and the

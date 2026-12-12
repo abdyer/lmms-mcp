@@ -35,6 +35,7 @@ TRACK_ENTRY = {
     "instrument": {"name": "tripleoscillator", "display_name": "TripleOscillator"},
     "volume": 100, "pan": 0, "mixer_channel": 0,
 }
+MIDI = {"receive": True, "send": False, "inputs": ["APC Key 25:APC Key 25"], "outputs": [], "automatic_input": None}
 CLIP_ENTRY = {**CLIP, "index": 0, "kind": "midi", "name": "", "start": 192, "length": 384, "muted": False, "note_count": 2}
 
 AUTO_CLIP = {"handle": "g:clip:8", "path": 'tracks/"Auto"/clips/0'}
@@ -67,7 +68,7 @@ RESULTS: dict[str, Any] = {
         "tracks": [{**TRACK, "type": "instrument", "name": "Bass"}],
     },
     "list_tracks": {"tracks": [
-        TRACK_ENTRY,
+        TRACK_ENTRY | {"midi": MIDI},
         {k: v for k, v in TRACK_ENTRY.items() if k != "instrument"} | {"type": "sample", "name": "Drums"},
         {k: v for k, v in TRACK_ENTRY.items() if k not in ("instrument", "volume", "pan", "mixer_channel")}
         | {"type": "pattern", "name": "Beat"},
@@ -177,6 +178,12 @@ RESULTS: dict[str, Any] = {
         "replaced": [{**PEAK_TARGET, "controller": {"kind": "midi", "name": "MIDI controller"}}],
     },
     "remove_send": {**CHANNEL, "sends": [], "removed_sends": [{"to": "mixer/0", "to_index": 0, "amount": 1}]},
+    "list_midi_devices": {
+        "driver": "CoreMIDI", "has_device_list": True,
+        "inputs": [{"name": "APC Key 25:APC Key 25", "automatic": False}, {"name": "IAC Driver:Bus 1", "automatic": True}],
+        "outputs": [{"name": "APC Key 25:APC Key 25"}, {"name": "IAC Driver:Bus 1"}],
+    },
+    "set_midi_devices": TRACK_ENTRY | {"midi": MIDI},
 }
 
 # Each tool, its arguments, and the params that the socket must get
@@ -320,6 +327,14 @@ CALLS = [
         {"controller": "e", "remove": ["k1"], "add": ["k2"], "replace": True},
         {"controller": "e", "remove": ["k1"], "add": ["k2"], "replace": True},
     ),
+    ("list_midi_devices", {}, {}),
+    (
+        "set_midi_devices",
+        {"track": 'tracks/"Bass"', "inputs": ["APC Key 25:APC Key 25"]},
+        {"track": 'tracks/"Bass"', "inputs": ["APC Key 25:APC Key 25"]},
+    ),
+    ("set_midi_devices", {"track": "t", "outputs": []}, {"track": "t", "outputs": []}),
+    ("set_midi_devices", {"track": "t", "inputs": [], "outputs": ["a"]}, {"track": "t", "inputs": [], "outputs": ["a"]}),
     ("save_project", {}, {}),
     ("save_project", {"path": "/music/a.mmp", "overwrite": True}, {"path": "/music/a.mmp", "overwrite": True}),
 ]
@@ -877,3 +892,45 @@ async def test_the_primer_is_there_and_short():
 
 def test_results_serialize():
     json.dumps(RESULTS)
+
+
+async def test_list_midi_devices_gives_the_names_and_the_automatic_input(client_for, fake):
+    d = await call(client_for, fake, "list_midi_devices")
+    assert (d["driver"], d["has_device_list"]) == ("CoreMIDI", True)
+    assert d["inputs"][1] == {"name": "IAC Driver:Bus 1", "automatic": True}
+    assert d["outputs"][0] == {"name": "APC Key 25:APC Key 25"}
+
+
+async def test_a_raw_driver_gives_empty_lists(client_for, fake):
+    raw = {"driver": "Dummy MIDI", "has_device_list": False, "inputs": [], "outputs": []}
+    fake.handler = lambda method, params: raw
+    async with client_for() as client:
+        result = await client.call_tool("list_midi_devices", {})
+    assert result.structured_content == raw
+
+
+async def test_tracks_give_their_midi_devices(client_for, fake):
+    instrument, sample, pattern = (await call(client_for, fake, "list_tracks"))["tracks"]
+    assert instrument["midi"] == MIDI
+    assert sample["midi"] is None and pattern["midi"] is None
+
+
+async def test_set_midi_devices_gives_the_track(client_for, fake):
+    t = await call(client_for, fake, "set_midi_devices", {"track": "tracks/0", "inputs": ["APC Key 25:APC Key 25"]})
+    assert t["handle"] == TRACK["handle"]
+    assert t["midi"]["inputs"] == ["APC Key 25:APC Key 25"]
+
+
+async def test_set_midi_devices_texts_give_the_pad_recipe_and_the_limits(client_for):
+    async with client_for() as client:
+        listed = {t.name: t for t in (await client.list_tools()).tools}
+    tool = listed["set_midi_devices"]
+    description = " ".join(tool.description.split())
+    for words in ("replaces the full set", "not with the switch", "undo does not bring them back",
+                  "list_midi_devices", '"Base velocity" to 127', "First note", "Last note", "Base note",
+                  "channel 1", "connect devices before LMMS starts"):
+        assert words in description, words
+    listing = listed["list_midi_devices"]
+    description = " ".join(listing.description.split())
+    for words in ("not ASCII", "Input channel", "No tool changes it", "Receive MIDI-events"):
+        assert words in description, words

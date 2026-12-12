@@ -66,6 +66,12 @@ full range (track "Volume" 100 = 0.5). Use a negative "Modulation amount"; "Atta
 how fast the bass comes back. LMMS gives "Base value" while the effect does not measure. \
 set_param on a controlled knob is an error.
 
+MIDI devices: a track plays from a MIDI keyboard or pad controller when \
+set_midi_devices gives it an input from list_midi_devices. Use the full name. Each list \
+replaces all devices of its direction, so read the track (list_tracks, midi) first. \
+Remove devices with set_midi_devices, not with the "Receive MIDI-events" switch. \
+set_midi_devices tells how to set up a pad.
+
 Files: to play a sample, call find_files, then add_instrument_track with a plugin \
 whose needs_file is true (it is silent until a file is loaded), then load_file. \
 load_file never changes the plugin: the file type must be in its file_types.
@@ -277,6 +283,10 @@ async def list_tracks(
 
     Instrument tracks also give instrument, volume, pan, mixer channel and effect count;
     sample tracks give volume, pan, mixer channel and effect count.
+    Instrument tracks and Pattern Editor rows also give midi: the "Receive MIDI-events"
+    and "Send MIDI-events" switches (receive, send), the chosen input and output devices,
+    and automatic_input, the device that the track has automatically now (see
+    list_midi_devices). A device can be in inputs and in automatic_input.
 
     To change mute, solo, volume or pan, use list_params and set_param on the track.
     """
@@ -992,6 +1002,75 @@ async def set_controller_targets(
     if replace:
         params["replace"] = True
     return models.ControllerTargets.model_validate(await call_lmms(ctx, "set_controller_targets", params))
+
+
+# ---------------------------------------------------------------------------
+# MIDI devices
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool(annotations=READ)
+async def list_midi_devices(ctx: Context[LmmsLink]) -> models.MidiDevices:
+    """List the MIDI input and output devices that LMMS knows, by their full names.
+
+    The list comes from the MIDI driver when LMMS starts. A device that is connected
+    later is not in it, and a listed device is possibly not connected now: ask the user
+    to connect the device, then restart LMMS. On macOS, a device whose name is not ASCII
+    is in the list, but its notes do not arrive.
+
+    automatic: true marks the input that LMMS gives to the track whose piano has the
+    focus (Settings > MIDI). That track also plays from this device, so a device choice
+    of this input on another track can give two sounds. To prevent it, give the other
+    tracks another "Input channel", or ask the user to change that setting. No tool
+    changes it.
+
+    has_device_list: false means a driver with no device list (for example JACK or ALSA
+    Raw). Then a track gets all MIDI inputs: use set_param on its "Receive MIDI-events"
+    and "Input channel" knobs.
+    """
+    return models.MidiDevices.model_validate(await call_lmms(ctx, "list_midi_devices"))
+
+
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def set_midi_devices(
+    ctx: Context[LmmsLink],
+    track: TrackArg,
+    inputs: Annotated[
+        list[str] | None,
+        Field(
+            description="Optional. All input devices of the track, by full name from list_midi_devices, "
+            "for example ['APC Key 25:APC Key 25']. It replaces the inputs that the track has. "
+            "[] removes all. Omit to keep the inputs."
+        ),
+    ] = None,
+    outputs: Annotated[
+        list[str] | None,
+        Field(
+            description="Optional. All output devices of the track, as for inputs. Omit to keep the outputs."
+        ),
+    ] = None,
+) -> models.Track:
+    """Choose the MIDI input and output devices of an instrument track or a Pattern Editor row. One undo step.
+
+    Each list replaces the full set of its direction: call list_tracks first to keep the
+    other devices. [] removes all and leaves the switch on. Remove devices with this tool,
+    not with the switch: a switch that goes off forgets the devices, and undo does not
+    bring them back. If one name is wrong, nothing changes. The song saves the choices,
+    but a device that is absent when a song loads is lost at the next save: connect
+    devices before LMMS starts.
+
+    Pad recipe: 1. list_midi_devices. 2. This tool with the pad track and that input.
+    3. list_params on the track one time, then set_param on "Input channel", "Base
+    velocity", and "First note", "Last note" and "Base note" (all three the pad note).
+    APC Key 25 (first model): pads send notes 0 to 39 on channel 1, keys on channel 2.
+    A pad always sends velocity 127, so set "Base velocity" to 127.
+    """
+    params: dict[str, Any] = {"track": track}
+    if inputs is not None:
+        params["inputs"] = inputs
+    if outputs is not None:
+        params["outputs"] = outputs
+    return models.Track.model_validate(await call_lmms(ctx, "set_midi_devices", params))
 
 
 # ---------------------------------------------------------------------------
