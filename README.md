@@ -99,7 +99,8 @@ There is one tool for each control socket method:
   Player, GIG Player, PatMan, OpulenZ or ZynAddSubFX). It never changes the plugin. A path
   is absolute or has an LMMS prefix, for example `factorysample:drums/kick01.ogg`. Sf2
   Player and GIG Player stop all audio while the file loads. Set the SoundFont bank and
-  patch with `set_param` on the "Bank" and "Patch" knobs.
+  patch with `set_param` on the "Bank" and "Patch" knobs. The load can rename the track to
+  the file name, so use the track handle after a load, not a path with the old name.
 - Effects: `find_effects` searches the effects that `add_effect` can add, built-in effects
   first. A LADSPA effect has the name `ladspa:<file>/<label>`, for example
   `ladspa:tap_echo/tap_stereo_echo`. LV2 and VST effects cannot be added, but those that are

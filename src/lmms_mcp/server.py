@@ -472,6 +472,8 @@ async def load_file(
     that does. Sf2 Player and GIG Player stop all audio while the file loads. After a
     SoundFont, set the "Bank" and "Patch" knobs with set_param (General MIDI numbers for a GM
     font). After undo of a load, the plugin's knob handles are invalid: use paths or list again.
+    The load can rename the track to the file name (the result gives the name), and then a
+    path with the old name fails: use the track handle after a load.
     """
     return models.LoadedFile.model_validate(await call_lmms(ctx, "load_file", {"track": track, "path": path}))
 
