@@ -58,6 +58,7 @@ CHANNEL = {
     "effects_enabled": True, "effect_count": 2, "sends": [SEND], "tracks": [TRACK],
 }
 CONTROLLER = {"kind": "peak", "name": "Peak Controller", **PEAK_REF}
+MIDI_LINK = {"kind": "midi", "name": "MIDI ch1 ctrl48", "cc": 48, "channel": 1, "inputs": ["APC Key 25:APC Key 25"]}
 
 # A socket result of each method, in ticks
 RESULTS: dict[str, Any] = {
@@ -184,6 +185,10 @@ RESULTS: dict[str, Any] = {
         "outputs": [{"name": "APC Key 25:APC Key 25"}, {"name": "IAC Driver:Bus 1"}],
     },
     "set_midi_devices": TRACK_ENTRY | {"midi": MIDI},
+    "set_midi_controller": {
+        "knob": PEAK_TARGET, "controller": MIDI_LINK,
+        "replaced": {"kind": "midi", "name": "MIDI ch1 ctrl49", "cc": 49, "channel": 1, "inputs": []},
+    },
 }
 
 # Each tool, its arguments, and the params that the socket must get
@@ -335,6 +340,13 @@ CALLS = [
     ),
     ("set_midi_devices", {"track": "t", "outputs": []}, {"track": "t", "outputs": []}),
     ("set_midi_devices", {"track": "t", "inputs": [], "outputs": ["a"]}, {"track": "t", "inputs": [], "outputs": ["a"]}),
+    (
+        "set_midi_controller",
+        {"knob": 'tracks/"Bass"/knobs/"Volume"', "cc": 48, "channel": 1, "device": "APC Key 25:APC Key 25"},
+        {"knob": 'tracks/"Bass"/knobs/"Volume"', "cc": 48, "channel": 1, "device": "APC Key 25:APC Key 25"},
+    ),
+    ("set_midi_controller", {"knob": "k", "cc": 7, "replace": True}, {"knob": "k", "cc": 7, "replace": True}),
+    ("set_midi_controller", {"knob": "k", "cc": None}, {"knob": "k", "cc": None}),
     ("save_project", {}, {}),
     ("save_project", {"path": "/music/a.mmp", "overwrite": True}, {"path": "/music/a.mmp", "overwrite": True}),
 ]
@@ -934,3 +946,17 @@ async def test_set_midi_devices_texts_give_the_pad_recipe_and_the_limits(client_
     description = " ".join(listing.description.split())
     for words in ("not ASCII", "Input channel", "No tool changes it", "Receive MIDI-events"):
         assert words in description, words
+
+
+async def test_set_midi_controller_gives_the_new_and_the_old_link(client_for, fake):
+    result = await call(client_for, fake, "set_midi_controller", {"knob": "k", "cc": 48, "replace": True})
+    assert result["knob"]["path"] == PEAK_TARGET["path"]
+    assert result["controller"] == {**MIDI_LINK, "handle": None, "path": None}
+    assert result["replaced"]["cc"] == 49
+
+
+async def test_set_midi_controller_refuses_a_cc_out_of_range(client_for, fake):
+    async with client_for() as client:
+        result = await client.call_tool("set_midi_controller", {"knob": "k", "cc": 128})
+    assert result.is_error
+    assert fake.sent == []

@@ -264,6 +264,8 @@ class Controller(Result):
     # Only a Peak Controller effect has a handle and a path
     handle: str | None = None
     path: str | None = None
+    # A MIDI link also has "cc", "channel" (0 is all channels) and "inputs". They come
+    # as extra keys, so that the other kinds do not get them as null.
 
 
 class Knob(KnobData):
@@ -554,6 +556,14 @@ class ControllerTargets(Result):
     linked: int
     unlinked: int
     replaced: list[ReplacedTarget]
+
+
+class MidiLink(Result):
+    knob: AutomationTarget
+    # None after a remove
+    controller: Controller | None
+    # The controller that the knob had before, or None
+    replaced: Controller | None
 
 
 class Saved(Result):

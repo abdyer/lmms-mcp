@@ -70,7 +70,8 @@ MIDI devices: a track plays from a MIDI keyboard or pad controller when \
 set_midi_devices gives it an input from list_midi_devices. Use the full name. Each list \
 replaces all devices of its direction, so read the track (list_tracks, midi) first. \
 Remove devices with set_midi_devices, not with the "Receive MIDI-events" switch. \
-set_midi_devices tells how to set up a pad.
+set_midi_devices tells how to set up a pad. \
+Link a hardware knob (a MIDI CC) to an LMMS knob with set_midi_controller.
 
 Files: to play a sample, call find_files, then add_instrument_track with a plugin \
 whose needs_file is true (it is silent until a file is loaded), then load_file. \
@@ -81,7 +82,7 @@ list_params, then edit. Call list_plugins before add_instrument_track, find_effe
 before add_effect, and list_params before set_param. One edit call is one undo step. \
 undo acts on the shared LMMS undo history, which also holds the user's own edits. \
 The add_*_track tools, remove_track, the mixer channel and send tools, \
-set_automation_targets, set_controller_targets and set_loop cannot be undone; ask the \
+set_automation_targets, set_controller_targets, set_midi_controller and set_loop cannot be undone; ask the \
 user before you remove a track, and ask the user before you remove a mixer channel.
 """
 
@@ -1004,6 +1005,51 @@ async def set_controller_targets(
     if replace:
         params["replace"] = True
     return models.ControllerTargets.model_validate(await call_lmms(ctx, "set_controller_targets", params))
+
+
+@mcp.tool(annotations=EDIT)
+async def set_midi_controller(
+    ctx: Context[LmmsLink],
+    knob: Annotated[
+        str, Field(description='A knob handle or path from list_params, for example tracks/"Bass"/knobs/"Volume".')
+    ],
+    cc: Annotated[
+        int | None,
+        Field(ge=0, le=127, description="The MIDI control change number (CC) of the hardware knob, 0 to 127. "
+              "null removes the MIDI link of the knob."),
+    ],
+    channel: Annotated[
+        int | None,
+        Field(ge=0, le=16, description="Optional. The MIDI channel, 1 to 16. 0 or omitted: all channels."),
+    ] = None,
+    device: Annotated[
+        str | None,
+        Field(description="Optional. One input device, by full name from list_midi_devices. Omit to receive "
+              "from all inputs."),
+    ] = None,
+    replace: Annotated[
+        bool,
+        Field(description="true takes over a knob that another controller controls, also another MIDI link. "
+              "Ask the user first, unless the user asked for this remap. Default false."),
+    ] = False,
+) -> models.MidiLink:
+    """Link a knob to a knob or fader of a MIDI controller (a CC), or remove that link. This cannot be undone with undo.
+
+    This is "Connect to controller" in LMMS. The knob keeps its value until the hardware
+    knob first moves, then it follows the hardware over its full range (list_params gives
+    min and max). The song saves the link. A knob with automation is refused, and so is
+    "Mixer channel". If anything is wrong, nothing changes.
+
+    APC Key 25 (first model): knobs 1 to 8 send CC 48 to 55 on channel 1.
+    """
+    params: dict[str, Any] = {"knob": knob, "cc": cc}
+    if channel is not None:
+        params["channel"] = channel
+    if device is not None:
+        params["device"] = device
+    if replace:
+        params["replace"] = True
+    return models.MidiLink.model_validate(await call_lmms(ctx, "set_midi_controller", params))
 
 
 # ---------------------------------------------------------------------------

@@ -242,12 +242,15 @@ _HINTS = {
     "master_channel": "Nothing changed. The master (mixer/0) cannot move, cannot be removed and has no sends.",
     "send_loop": "Nothing changed. Send to a channel that does not send back, for example the master mixer/0.",
     "send_not_found": "Nothing changed. Call list_mixer_channels to see the sends of each channel.",
-    "controlled": "Nothing changed. To unlink the knob, use set_controller_targets with remove.",
+    "controlled": "Nothing changed. To unlink the knob, use set_controller_targets with remove for a Peak "
+    "Controller, or set_midi_controller with cc null for a MIDI link.",
+    "not_midi_controlled": "Nothing changed. Call list_params: \"controller\" says what controls the knob.",
     "not_a_controller": "Nothing changed. Use a Peak Controller effect from list_effects.",
     "already_controlled": "Nothing changed. Ask the user before you set replace to true: the old link is lost "
     "and cannot come back with undo.",
     "already_automated": "Nothing changed.",
-    "unsupported_knob": "Nothing changed. Link a number knob (type float or int).",
+    "unsupported_knob": "Nothing changed. A Peak Controller links only number knobs (type float or int), and "
+    "no controller links \"Mixer channel\".",
     "no_device_list": "Nothing changed.",
     "unknown_midi_device": "Nothing changed. Use a full name from list_midi_devices, with the same case.",
     "controller_loop": "Nothing changed. Link a knob that is not on this effect, and not on an effect that "
