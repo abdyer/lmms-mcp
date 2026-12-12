@@ -2,8 +2,9 @@
 
 An MCP server that lets an MCP client (for example Claude Code) control a running
 [LMMS](https://lmms.io) through the LMMS local control socket. You hear each change
-live: the model can add instrument tracks, write MIDI clips, turn knobs, change the
-tempo, play and loop the song, undo, and save.
+live: the model can add instrument tracks, write MIDI clips, turn knobs, add effects,
+route mixer channels, duck a bass under a kick, change the tempo, play and loop the song,
+undo, and save.
 
 **Status: work in progress.** The control socket is not in LMMS yet. It is proposed in a
 pull request to LMMS/lmms. Until it is merged, build LMMS from the `control-socket`
@@ -58,6 +59,10 @@ There is one tool for each control socket method:
 | `list_params` | `undo`, `redo` |
 | `find_files` | `save_project` |
 | `get_automation` | `add_automation_track`, `add_automation_clip`, `set_automation`, `set_automation_targets` |
+| `find_effects`, `list_effects` | `add_effect`, `remove_effect`, `move_effect` |
+| `list_mixer_channels` | `add_mixer_channel`, `rename_mixer_channel`, `move_mixer_channel`, `remove_mixer_channel` |
+| | `add_send`, `remove_send` |
+| | `set_controller_targets` |
 
 - Positions and lengths are in **beats**, where one beat is one quarter note. In 4/4 a
   bar is 4 beats. Steps of 1/48 beat are allowed. A value with 4 or more decimals, such as
@@ -94,9 +99,33 @@ There is one tool for each control socket method:
   is absolute or has an LMMS prefix, for example `factorysample:drums/kick01.ogg`. Sf2
   Player and GIG Player stop all audio while the file loads. Set the SoundFont bank and
   patch with `set_param` on the "Bank" and "Patch" knobs.
+- Effects: `find_effects` searches the effects that `add_effect` can add, built-in effects
+  first. A LADSPA effect has the name `ladspa:<file>/<label>`, for example
+  `ladspa:tap_echo/tap_stereo_echo`. LV2 and VST effects cannot be added, but those that are
+  in a song can be listed, bypassed, moved and removed. The effects of a track or a mixer
+  channel have paths such as `tracks/"Bass"/effects/"Delay"`. Bypass one effect with
+  `set_param` on its "Effect enabled" knob; turn a chain off with "Effects enabled".
+- Mixer: a channel is `mixer/"Drums"` or `mixer/1`; the master is always `mixer/0`.
+  `list_params` on a channel gives "Volume", "Mute", "Solo", "Effects enabled" and one knob
+  for each send, named `Send to <channel name>`, with a path such as
+  `mixer/"Drums"/sends/"Reverb"`. Put a track on a channel with `set_param` on its
+  "Mixer channel" knob and the channel's path. `add_send` and `remove_send` take
+  `from_channel` and `to_channel`. `add_send` with `replace: true` makes the new send the
+  only output of the channel. `remove_mixer_channel` sends the channel's tracks to the
+  master; the model asks you first.
+- Knob data: `list_params` can give `unit`, `time_ms`, `options` (`set_param` also takes
+  the name), `description`, `unused` (the knob does nothing on that instrument) and
+  `controller`. The filter switch is "Filter enabled", and the arpeggio and wavetable
+  switches are "Arpeggio enabled" and "Osc 1 wavetable enabled" to "Osc 3 wavetable enabled".
+- Ducking: add a Peak Controller effect to the kick track or its mixer channel, then
+  link it to the bass "Volume" (or a channel "Volume") with `set_controller_targets`. Use
+  a negative "Modulation amount". `set_param` on a linked knob is an error. A link has no
+  undo step; the model asks you before it takes over a knob that another controller (for
+  example your MIDI controller) controls.
 - One edit call is one undo step. `undo` acts on the LMMS undo history, which also has
   your own edits. `add_instrument_track`, `add_pattern_track`, `add_automation_track`,
-  `set_automation_targets`, `remove_track` and `set_loop` cannot be undone.
+  `set_automation_targets`, `set_controller_targets`, `remove_track`, `set_loop`, and the
+  mixer channel and send tools cannot be undone.
 
 ## Develop
 

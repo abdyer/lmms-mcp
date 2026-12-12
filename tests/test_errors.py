@@ -112,6 +112,9 @@ def test_internal_and_unknown_codes_are_bugs():
         assert "probably a bug" in t
 
 
+PEAK = {"kind": "peak", "name": "Peak Controller", "handle": "g:effect:21",
+        "path": 'mixer/"Kick"/effects/"Peak Controller"'}
+
 # Every reason that the socket gives, with an example of its data
 REASONS = {
     (-32602, "bad_note"): ("add[1]: 'length' must be a whole number from 1 to 2147483647.", {"param": "add", "index": 1}),
@@ -165,7 +168,69 @@ REASONS = {
     (-32602, "range_mismatch"): ("add[0]: the range of this knob is not the range of the clip.",
                                  {"param": "add", "index": 0, "min": 0, "max": 200}),
     (-32602, "bad_step"): ("on[1]: a step must be a whole number from 0 to 15.", {"param": "on", "index": 1, "steps": 16}),
+    (-32602, "unknown_effect"): ("There is no effect plugin named 'dely'. Use find_effects.",
+                                 {"param": "plugin", "matches": ["delay"]}),
+    (-32602, "unsupported_effect"): ("The control socket cannot add LV2 and VST effects.", {"param": "plugin"}),
+    (-32012, "effect_load_failed"): ("The effect 'ladspa:x/y' did not load.", {"param": "plugin"}),
+    (-32602, "master_channel"): ("The master channel cannot be removed.", {"param": "channel"}),
+    (-32602, "send_loop"): ("This send makes a loop, or goes to its own channel.", {"param": "to"}),
+    (-32602, "send_exists"): ("The send exists. Use set_param on its amount, or set 'replace' to true.",
+                              {"param": "to", "send": 'mixer/"Drums"/sends/0'}),
+    (-32602, "send_not_found"): ("There is no send from this channel to that channel.", {"param": "to"}),
+    (-32602, "controlled"): ("A Peak Controller controls this knob.", {"param": "knob", "controller": PEAK}),
+    (-32602, "not_a_controller"): ("This effect is not a Peak Controller.", {"param": "controller"}),
+    (-32602, "already_controlled"): ("add[0]: another controller controls this knob.",
+                                     {"param": "add", "index": 0, "controller": {"kind": "midi", "name": "MIDI"}}),
+    (-32602, "already_automated"): ("add[0]: an automation clip controls this knob.",
+                                    {"param": "add", "index": 0, "clips": [{"handle": "g:clip:8", "path": 'tracks/"Auto"/clips/0'}]}),
+    (-32602, "unsupported_knob"): ("add[0]: a controller can control only number knobs.", {"param": "add", "index": 0}),
+    (-32602, "controller_loop"): ("add[0]: this link makes a loop.", {"param": "add", "index": 0}),
 }
+
+
+def test_effect_errors_say_what_to_do():
+    t = text(-32602, "There is no effect plugin named 'dely'. Use find_effects.",
+             {"reason": "unknown_effect", "param": "plugin", "matches": ["delay", "ladspa:cmt/delay_1s"]})
+    assert "Nothing changed." in t
+    assert "Close names: delay, ladspa:cmt/delay_1s" in t
+    assert "ladspa:<file>/<label>" in t
+    assert "find_effects" in text(-32602, "No LV2.", {"reason": "unsupported_effect"})
+    t = text(-32012, "The effect did not load.", {"reason": "effect_load_failed", "param": "plugin"})
+    assert "no undo step" in t
+    assert "another effect" in t
+
+
+def test_mixer_errors_say_what_to_do():
+    assert "mixer/0" in text(-32602, "The master channel cannot be moved.", {"reason": "master_channel"})
+    assert "Nothing changed." in text(-32602, "Loop.", {"reason": "send_loop"})
+    t = text(-32602, "The send exists.", {"reason": "send_exists", "param": "to", "send": 'mixer/"Drums"/sends/0'})
+    assert 'set_param on mixer/"Drums"/sends/0' in t
+    assert "replace" in t
+    assert "list_mixer_channels" in text(-32602, "No send.", {"reason": "send_not_found"})
+
+
+def test_controller_errors_name_the_controller_and_what_to_do():
+    t = text(-32602, "A Peak Controller controls this knob.", {"reason": "controlled", "param": "knob", "controller": PEAK})
+    assert f"Controller: Peak Controller ({PEAK['path']})" in t
+    assert "set_controller_targets" in t
+    t = text(-32602, "add[0]: another controller controls this knob.",
+             {"reason": "already_controlled", "param": "add", "index": 0, "controller": {"kind": "midi", "name": "MIDI"}})
+    assert "Controller: MIDI (midi)" in t
+    assert "Ask the user" in t
+    t = text(-32602, "add[0]: an automation clip controls this knob.",
+             {"reason": "already_automated", "index": 0, "clips": [{"handle": "g:clip:8", "path": 'tracks/"Auto"/clips/0'}]})
+    assert 'Clips: tracks/"Auto"/clips/0' in t
+    assert "list_effects" in text(-32602, "add[0]: Bad.", {"reason": "not_a_controller"})
+    assert "number knob" in text(-32602, "add[0]: Bad.", {"reason": "unsupported_knob"})
+    assert "Nothing changed." in text(-32602, "add[0]: loop.", {"reason": "controller_loop"})
+    t = text(-32602, "remove[0]: this knob is not linked to the controller.", {"reason": "target_not_found"})
+    assert "get_automation" in t and "list_effects" in t
+
+
+def test_a_handle_of_the_wrong_kind_names_all_kinds():
+    t = text(-32010, "This handle is not an effect.", {"reason": "wrong_kind", "handle": "g:knob:1"})
+    assert "effect" in t.replace("This handle is not an effect.", "")
+    assert "mixer channel" in t
 
 
 def test_each_reason_has_its_own_text():

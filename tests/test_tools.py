@@ -40,6 +40,24 @@ CLIP_ENTRY = {**CLIP, "index": 0, "kind": "midi", "name": "", "start": 192, "len
 AUTO_CLIP = {"handle": "g:clip:8", "path": 'tracks/"Auto"/clips/0'}
 AUTO_TARGET = {"name": "Bass>Volume", "handle": "g:knob:3", "path": 'tracks/"Bass"/knobs/"Volume"'}
 
+EFFECT = {
+    "handle": "g:effect:20", "path": 'tracks/"Bass"/effects/"Delay"', "index": 0, "name": "Delay",
+    "plugin": "delay", "kind": "built_in", "enabled": True, "wet_dry": 1,
+}
+PEAK_REF = {"handle": "g:effect:21", "path": 'mixer/"Kick"/effects/"Peak Controller"'}
+PEAK_TARGET = {"name": "Bass>Volume", "handle": "g:knob:3", "path": 'tracks/"Bass"/knobs/"Volume"', "unit": "%"}
+PEAK = {
+    **PEAK_REF, "index": 1, "name": "Peak Controller", "plugin": "peakcontrollereffect", "kind": "built_in",
+    "enabled": True, "wet_dry": 1, "targets": [PEAK_TARGET],
+}
+CHANNEL_REF = {"handle": "g:channel:40", "path": 'mixer/"Drums"'}
+SEND = {"handle": "g:knob:52", "path": 'mixer/"Drums"/sends/0', "to": "mixer/0", "to_index": 0, "amount": 1}
+CHANNEL = {
+    **CHANNEL_REF, "index": 1, "name": "Drums", "volume": 1, "muted": False, "solo": False,
+    "effects_enabled": True, "effect_count": 2, "sends": [SEND], "tracks": [TRACK],
+}
+CONTROLLER = {"kind": "peak", "name": "Peak Controller", **PEAK_REF}
+
 # A socket result of each method, in ticks
 RESULTS: dict[str, Any] = {
     "get_project_summary": {
@@ -133,6 +151,32 @@ RESULTS: dict[str, Any] = {
         "files": [{"path": "factorysample:drums/kick01.ogg", "absolute": "/lmms/data/samples/drums/kick01.ogg", "size": 9876}],
         "total": 12, "truncated": True,
     },
+    "find_effects": {
+        "effects": [
+            {"name": "delay", "display_name": "Delay", "kind": "built_in", "description": "A delay"},
+            {"name": "ladspa:tap_echo/tap_stereo_echo", "display_name": "TAP Stereo Echo", "kind": "ladspa",
+             "description": None},
+        ],
+        "total": 2, "truncated": False, "ladspa_count": 202,
+    },
+    "list_effects": {"target": TRACK, "enabled": True, "effects": [EFFECT, PEAK]},
+    "add_effect": EFFECT,
+    "remove_effect": {"removed": {**PEAK_REF, "name": "Peak Controller"}, "targets": [PEAK_TARGET]},
+    "move_effect": {**EFFECT, "index": 1},
+    "list_mixer_channels": {"channels": [CHANNEL]},
+    "add_mixer_channel": {**CHANNEL, "name": "FX 2", "index": 2, "tracks": []},
+    "rename_mixer_channel": {**CHANNEL, "old_name": "FX 1"},
+    "move_mixer_channel": {**CHANNEL, "index": 3, "automation_to_check": [AUTO_CLIP]},
+    "remove_mixer_channel": {
+        "removed": {**CHANNEL_REF, "name": "Drums", "index": 1}, "tracks_to_master": [TRACK],
+        "channels_to_master": [{"handle": "g:channel:41", "path": 'mixer/"Snare"'}], "automation_to_check": [],
+    },
+    "add_send": {**CHANNEL, "removed_sends": [{"to": "mixer/0", "to_index": 0, "amount": 0.5}]},
+    "set_controller_targets": {
+        "controller": PEAK_REF, "targets": [PEAK_TARGET], "linked": 1, "unlinked": 0,
+        "replaced": [{**PEAK_TARGET, "controller": {"kind": "midi", "name": "MIDI controller"}}],
+    },
+    "remove_send": {**CHANNEL, "sends": [], "removed_sends": [{"to": "mixer/0", "to_index": 0, "amount": 1}]},
 }
 
 # Each tool, its arguments, and the params that the socket must get
@@ -238,6 +282,44 @@ CALLS = [
     ("find_files", {"query": "kick 808", "plugin": "audiofileprocessor", "limit": 10},
      {"query": "kick 808", "plugin": "audiofileprocessor", "limit": 10}),
     ("find_files", {"extensions": ["sf2", "sf3"]}, {"extensions": ["sf2", "sf3"]}),
+    ("find_effects", {}, {}),
+    ("find_effects", {"query": "echo stereo", "limit": 10}, {"query": "echo stereo", "limit": 10}),
+    ("list_effects", {"target": 'mixer/"Drums"'}, {"target": 'mixer/"Drums"'}),
+    ("add_effect", {"target": "tracks/0", "plugin": "Delay"}, {"target": "tracks/0", "plugin": "Delay"}),
+    (
+        "add_effect",
+        {"target": "mixer/0", "plugin": "ladspa:tap_echo/tap_stereo_echo", "position": 0},
+        {"target": "mixer/0", "plugin": "ladspa:tap_echo/tap_stereo_echo", "position": 0},
+    ),
+    ("remove_effect", {"effect": "g:effect:21"}, {"effect": "g:effect:21"}),
+    ("move_effect", {"effect": 'tracks/"Bass"/effects/"Delay"', "position": 1},
+     {"effect": 'tracks/"Bass"/effects/"Delay"', "position": 1}),
+    ("list_mixer_channels", {}, {}),
+    ("list_mixer_channels", {"channel": "mixer/0"}, {"channel": "mixer/0"}),
+    ("add_mixer_channel", {}, {}),
+    ("add_mixer_channel", {"name": "Bass bus"}, {"name": "Bass bus"}),
+    ("rename_mixer_channel", {"channel": "mixer/1", "name": "Drums"}, {"channel": "mixer/1", "name": "Drums"}),
+    ("move_mixer_channel", {"channel": 'mixer/"Drums"', "position": 3}, {"channel": 'mixer/"Drums"', "position": 3}),
+    ("remove_mixer_channel", {"channel": "g:channel:40"}, {"channel": "g:channel:40"}),
+    ("add_send", {"from_channel": 'mixer/"Drums"', "to_channel": 'mixer/"Reverb"'}, {"from": 'mixer/"Drums"', "to": 'mixer/"Reverb"'}),
+    (
+        "add_send",
+        {"from_channel": "mixer/1", "to_channel": "mixer/2", "amount": 0.5, "replace": True},
+        {"from": "mixer/1", "to": "mixer/2", "amount": 0.5, "replace": True},
+    ),
+    ("remove_send", {"from_channel": "mixer/1", "to_channel": "mixer/0"}, {"from": "mixer/1", "to": "mixer/0"}),
+    ("set_param", {"knob": 'tracks/"Kick"/knobs/"Mixer channel"', "value": 'mixer/"Drums"'},
+     {"knob": 'tracks/"Kick"/knobs/"Mixer channel"', "value": 'mixer/"Drums"'}),
+    (
+        "set_controller_targets",
+        {"controller": 'mixer/"Kick"/effects/"Peak Controller"', "add": ['tracks/"Bass"/knobs/"Volume"']},
+        {"controller": 'mixer/"Kick"/effects/"Peak Controller"', "add": ['tracks/"Bass"/knobs/"Volume"']},
+    ),
+    (
+        "set_controller_targets",
+        {"controller": "e", "remove": ["k1"], "add": ["k2"], "replace": True},
+        {"controller": "e", "remove": ["k1"], "add": ["k2"], "replace": True},
+    ),
     ("save_project", {}, {}),
     ("save_project", {"path": "/music/a.mmp", "overwrite": True}, {"path": "/music/a.mmp", "overwrite": True}),
 ]
@@ -416,6 +498,134 @@ async def test_find_files_limit_is_checked_by_the_schema(client_for, fake):
         result = await client.call_tool("find_files", {"limit": 501})
     assert result.is_error
     assert not fake.sent
+
+
+async def test_find_effects_gives_built_in_and_ladspa_effects(client_for, fake):
+    result = await call(client_for, fake, "find_effects", {"query": "echo"})
+    assert result["effects"][1]["name"] == "ladspa:tap_echo/tap_stereo_echo"
+    assert result["effects"][1]["description"] is None
+    assert (result["total"], result["truncated"], result["ladspa_count"]) == (2, False, 202)
+
+
+async def test_list_effects_gives_the_chain_and_the_links_of_a_peak_controller(client_for, fake):
+    result = await call(client_for, fake, "list_effects", {"target": "tracks/0"})
+    assert result["enabled"] is True
+    delay, peak = result["effects"]
+    assert delay == {**EFFECT, "targets": None}
+    assert peak["targets"] == [PEAK_TARGET]
+
+
+async def test_a_missing_effect_has_no_switch_and_no_plugin(client_for, fake):
+    missing = {k: v for k, v in EFFECT.items() if k not in ("enabled", "wet_dry")} | {"kind": "missing", "plugin": None}
+    fake.handler = lambda method, params: {"target": TRACK, "enabled": True, "effects": [missing]}
+    async with client_for() as client:
+        result = await client.call_tool("list_effects", {"target": "tracks/0"})
+    assert not result.is_error, result.content[0].text
+    entry = result.structured_content["effects"][0]
+    assert (entry["kind"], entry["plugin"], entry["enabled"], entry["wet_dry"]) == ("missing", None, None, None)
+
+
+async def test_remove_effect_gives_the_cut_links(client_for, fake):
+    result = await call(client_for, fake, "remove_effect", {"effect": "e"})
+    assert result["removed"] == {**PEAK_REF, "name": "Peak Controller"}
+    assert result["targets"] == [PEAK_TARGET]
+
+
+async def test_effect_positions_are_checked_by_the_schema(client_for, fake):
+    async with client_for() as client:
+        moved = await client.call_tool("move_effect", {"effect": "e", "position": -1})
+        added = await client.call_tool("add_effect", {"target": "t", "plugin": "delay", "position": -1})
+        found = await client.call_tool("find_effects", {"limit": 501})
+    assert moved.is_error and added.is_error and found.is_error
+    assert fake.sent == []
+
+
+async def test_list_mixer_channels_gives_sends_and_tracks(client_for, fake):
+    result = await call(client_for, fake, "list_mixer_channels")
+    assert result["channels"] == [CHANNEL]
+
+
+async def test_channel_edits_give_what_changed_around_them(client_for, fake):
+    renamed = await call(client_for, fake, "rename_mixer_channel", {"channel": "mixer/1", "name": "Drums"})
+    assert renamed["old_name"] == "FX 1"
+    moved = await call(client_for, fake, "move_mixer_channel", {"channel": "mixer/1", "position": 3})
+    assert (moved["index"], moved["automation_to_check"]) == (3, [AUTO_CLIP])
+    removed = await call(client_for, fake, "remove_mixer_channel", {"channel": "mixer/1"})
+    assert removed["removed"] == {**CHANNEL_REF, "name": "Drums", "index": 1}
+    assert removed["tracks_to_master"] == [TRACK]
+    assert removed["channels_to_master"] == [{"handle": "g:channel:41", "path": 'mixer/"Snare"'}]
+    assert removed["automation_to_check"] == []
+
+
+async def test_send_edits_give_the_removed_sends(client_for, fake):
+    added = await call(client_for, fake, "add_send", {"from_channel": "mixer/1", "to_channel": "mixer/2", "replace": True})
+    assert added["removed_sends"] == [{"to": "mixer/0", "to_index": 0, "amount": 0.5}]
+    removed = await call(client_for, fake, "remove_send", {"from_channel": "mixer/1", "to_channel": "mixer/0"})
+    assert (removed["sends"], removed["removed_sends"][0]["amount"]) == ([], 1)
+
+
+async def test_a_solo_gives_the_changed_channels(client_for, fake):
+    changed = [{"handle": "g:channel:41", "path": 'mixer/"Snare"', "muted": True, "solo": False}]
+    fake.handler = lambda method, params: {**KNOB, "name": "Solo", "type": "bool", "changed_channels": changed}
+    async with client_for() as client:
+        result = await client.call_tool("set_param", {"knob": 'mixer/"Drums"/knobs/"Solo"', "value": True})
+    assert not result.is_error, result.content[0].text
+    assert result.structured_content["changed_channels"] == changed
+
+
+async def test_mixer_arguments_are_checked_by_the_schema(client_for, fake):
+    async with client_for() as client:
+        moved = await client.call_tool("move_mixer_channel", {"channel": "mixer/1", "position": 0})
+        loud = await client.call_tool("add_send", {"from_channel": "mixer/1", "to_channel": "mixer/0", "amount": 1.5})
+    assert moved.is_error and loud.is_error
+    assert fake.sent == []
+
+
+async def test_set_controller_targets_gives_the_links_and_the_replaced_controllers(client_for, fake):
+    result = await call(client_for, fake, "set_controller_targets", {"controller": "e", "add": ["k"], "replace": True})
+    assert result["controller"] == PEAK_REF
+    assert result["targets"] == [PEAK_TARGET]
+    assert (result["linked"], result["unlinked"]) == (1, 0)
+    # A MIDI controller has no handle and no path
+    assert result["replaced"][0]["controller"] == {"kind": "midi", "name": "MIDI controller", "handle": None, "path": None}
+
+
+RICH_KNOB = {
+    **KNOB, "name": "Env attack", "unit": None, "time_ms": 1250, "options": None, "unused": True,
+    "description": "Time = 5 s x value^2", "controlled": True, "controller": CONTROLLER,
+}
+RICH_KNOB = {k: v for k, v in RICH_KNOB.items() if v is not None}
+
+
+async def test_list_params_gives_the_knob_data_and_the_controller(client_for, fake):
+    group = {"path": 'tracks/"Bass"/knobs/"Arpeggio"', "name": "Arpeggio", "count": 6,
+             "description": 'These knobs do nothing while "Arpeggio enabled" is off.'}
+    pitch = {**KNOB, "name": "Pitch", "unit": "cents", "description": 'The range is set by "Pitch range".'}
+    wave = {**KNOB, "name": "Waveform", "type": "int", "options": ["Saw", "Triangle", "Square"]}
+    fake.handler = lambda method, params: {"target": TRACK, "knobs": [RICH_KNOB, pitch, wave], "groups": [group]}
+    async with client_for() as client:
+        result = await client.call_tool("list_params", {"target": "tracks/0"})
+    assert not result.is_error, result.content[0].text
+    rich, cents, options = result.structured_content["knobs"]
+    assert (rich["time_ms"], rich["unused"], rich["description"]) == (1250, True, "Time = 5 s x value^2")
+    assert rich["controller"] == CONTROLLER
+    assert (cents["unit"], cents["description"]) == ("cents", 'The range is set by "Pitch range".')
+    assert options["options"] == ["Saw", "Triangle", "Square"]
+    assert result.structured_content["groups"][0]["description"] == group["description"]
+
+
+async def test_the_knob_schema_names_the_new_fields():
+    async with Client(bridge.mcp, raise_exceptions=True) as client:
+        listed = {t.name: t for t in (await client.list_tools()).tools}
+    knob = listed["list_params"].output_schema["$defs"]["Knob"]["properties"]
+    for name in ("unit", "time_ms", "options", "unused", "description", "controller"):
+        assert name in knob, name
+    assert "description" in listed["list_params"].output_schema["$defs"]["KnobGroup"]["properties"]
+    track = listed["list_tracks"].output_schema["$defs"]["Track"]["properties"]
+    assert "effect_count" in track
+    target = listed["get_automation"].output_schema["$defs"]["AutomationTarget"]["properties"]
+    for name in ("unit", "unused", "controller"):
+        assert name in target, name
 
 
 async def test_undo_gives_a_result(client_for, fake):
@@ -623,13 +833,46 @@ async def test_the_automation_descriptions_state_the_rules():
         assert words in by_name["set_automation_targets"], words
 
 
+async def test_the_effect_mixer_and_controller_descriptions_state_the_rules():
+    listed, _ = await tools()
+    by_name = {t.name: t.description for t in listed}
+    assert "ladspa:<file>/<label>" in by_name["find_effects"]
+    assert "ladspa:<file>/<label>" in by_name["add_effect"]
+    for name in ("add_effect", "remove_effect", "move_effect"):
+        assert "One undo step" in by_name[name], name
+    for name in ("add_mixer_channel", "rename_mixer_channel", "move_mixer_channel", "remove_mixer_channel",
+                 "add_send", "remove_send", "set_controller_targets"):
+        assert "cannot be undone" in by_name[name], name
+    assert "Ask the user to confirm first" in by_name["remove_mixer_channel"]
+    assert "Ask the user first" in by_name["set_controller_targets"] or "ask the user first" in by_name["set_controller_targets"]
+    for words in ("option name", '"Mixer channel"', "mixer channel path", "controller", "unused"):
+        assert words in by_name["set_param"], words
+    for words in ("unused", "time_ms", "description", "effect", "mixer channel"):
+        assert words in by_name["list_params"], words
+
+
+async def test_the_new_tools_have_the_right_annotations():
+    listed, _ = await tools()
+    by_name = {t.name: t.annotations for t in listed}
+    for name in ("find_effects", "list_effects", "list_mixer_channels"):
+        assert by_name[name].read_only_hint is True, name
+    for name in ("remove_effect", "remove_mixer_channel", "remove_send"):
+        assert by_name[name].destructive_hint is True, name
+    for name in ("move_effect", "rename_mixer_channel", "move_mixer_channel"):
+        assert by_name[name].idempotent_hint is True, name
+
+
 async def test_the_primer_is_there_and_short():
     _, instructions = await tools()
     assert instructions == bridge.INSTRUCTIONS
-    assert len(instructions) < 2000
+    assert len(instructions) < 4000
     for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo", "#<n>",
-                 "find_files", "needs_file", "load_file", "file_types", "pattern_editor/", "set_steps"):
-        assert word in instructions
+                 "find_files", "needs_file", "load_file", "file_types", "pattern_editor/", "set_steps",
+                 'tracks/"Bass"/effects/"Delay"', 'mixer/"Drums"', "mixer/0", 'mixer/"Drums"/sends/"Reverb"',
+                 '"Filter enabled"', '"Arpeggio enabled"', '"Osc 1 wavetable enabled"', '"Send to Reverb"',
+                 "unused", "Peak Controller", "set_controller_targets", '"Base value"', '"Modulation amount"',
+                 "ask the user before you remove a mixer channel"):
+        assert word in instructions, word
 
 
 def test_results_serialize():

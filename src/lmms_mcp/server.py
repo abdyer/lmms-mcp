@@ -37,27 +37,46 @@ with 4 or more decimals, such as 5.8333, goes to the nearest step. \
 A pitch is a MIDI number or a note name: C4 = 60, F#3, Bb2. Note volume is 0 to 200 \
 (100 is normal) and pan is -100 (left) to 100 (right). There is no MIDI velocity.
 
-Objects: tracks, clips and knobs have a handle (for example "a91f:track:12") and a \
-path (for example tracks/"Bass", tracks/0/clips/2, tracks/"Bass"/knobs/"Volume"). \
-Every tool that takes an object accepts either. A handle is valid until the project \
-is replaced (New or Open) or the object is deleted or undone; then list again. \
-Paths with an index change when tracks or clips are added or removed. \
+Objects: tracks, clips, effects, mixer channels and knobs have a handle (for example \
+"a91f:track:12") and a path (for example tracks/"Bass", tracks/0/clips/2, \
+tracks/"Bass"/knobs/"Volume"). Every tool that takes an object accepts either. A handle is \
+valid until the project is replaced (New or Open) or the object is deleted or undone; \
+then list again. Paths with an index change when objects are added or removed. \
 Pattern Editor rows are pattern_editor/"Kick"; clip n of a row is pattern n; edit \
 its steps with set_steps. \
 When names repeat at one level of a knob path, each one has #<n> after the name, \
 from 0: "Cutoff frequency"#1. \
 Track names can repeat: then use the handle or the index path.
 
+Effects and mixer: an effect is tracks/"Bass"/effects/"Delay"; a mixer channel is \
+mixer/"Drums", and the master is always mixer/0. A send is the knob \
+mixer/"Drums"/sends/"Reverb", named "Send to Reverb". Channel knobs are "Volume", \
+"Mute", "Solo" and "Effects enabled"; an effect has "Effect enabled" and "Wet/Dry mix". \
+Put a track on a channel with set_param on its "Mixer channel" knob and the channel's \
+path. Some switches have socket names: "Filter enabled", "Arpeggio enabled", \
+"Osc 1 wavetable enabled".
+
+Knobs: unit, time_ms, options and description say what a value means. Do not change a \
+knob with unused: true; it does nothing on that instrument.
+
+Ducking (sidechain): add_effect "Peak Controller" to the kick track or its mixer \
+channel, then set_controller_targets with add: the bass "Volume" or a channel "Volume". \
+The knob follows "Base value" + "Modulation amount" x kick level, where 0 to 1 is its \
+full range (track "Volume" 100 = 0.5). Use a negative "Modulation amount"; "Attack" sets \
+how fast the bass comes back. LMMS gives "Base value" while the effect does not measure. \
+set_param on a controlled knob is an error.
+
 Files: to play a sample, call find_files, then add_instrument_track with a plugin \
 whose needs_file is true (it is silent until a file is loaded), then load_file. \
 load_file never changes the plugin: the file type must be in its file_types.
 
 Normal order: get_project_summary, then list_tracks, list_clips, get_notes or \
-list_params, then edit. Call list_plugins before add_instrument_track, and \
-list_params before set_param. One edit call is one undo step. undo acts on the \
-shared LMMS undo history, which also holds the user's own edits. \
-The add_*_track tools, set_automation_targets, remove_track and set_loop cannot be \
-undone; ask the user before you remove a track.
+list_params, then edit. Call list_plugins before add_instrument_track, find_effects \
+before add_effect, and list_params before set_param. One edit call is one undo step. \
+undo acts on the shared LMMS undo history, which also holds the user's own edits. \
+The add_*_track tools, remove_track, the mixer channel and send tools, \
+set_automation_targets, set_controller_targets and set_loop cannot be undone; ask the \
+user before you remove a track, and ask the user before you remove a mixer channel.
 """
 
 
@@ -256,8 +275,8 @@ async def list_tracks(
 ) -> models.TrackList:
     """List the tracks in Song Editor order: type, mute, solo and clip count.
 
-    Instrument tracks also give instrument, volume, pan and mixer channel; sample tracks
-    give volume, pan and mixer channel.
+    Instrument tracks also give instrument, volume, pan, mixer channel and effect count;
+    sample tracks give volume, pan, mixer channel and effect count.
 
     To change mute, solo, volume or pan, use list_params and set_param on the track.
     """
@@ -326,14 +345,18 @@ async def list_params(
     target: Annotated[
         str,
         Field(
-            description='A track (for example tracks/"Bass") gives its own knobs and the groups below it. '
+            description='A track, effect or mixer channel (for example tracks/"Bass", '
+            'tracks/"Bass"/effects/"Delay" or mixer/"Drums") gives its own knobs and the groups below it. '
             'A group path (for example tracks/"Bass"/knobs/"Envelopes") gives every knob in it.'
         ),
     ],
 ) -> models.ParamList:
     """List knobs (parameters) with range, value and display value. Call this before set_param.
 
-    Start with a track. For a large plugin, then list one group path from `groups`.
+    Start with a track, an effect or a mixer channel. For a large plugin, then list one group
+    path from `groups`. A knob can also give unit, time_ms (the real time at this value),
+    options (names for the values), description and controller. Do not change a knob with
+    unused: true. A group description says which switch turns the group on.
     """
     return models.ParamList.model_validate(await call_lmms(ctx, "list_params", {"target": target}))
 
@@ -729,12 +752,19 @@ async def set_param(
     ],
     value: Annotated[
         bool | int | float | str,
-        Field(description="A number from min to max, true or false for a bool, or an option index or label for a combo."),
+        Field(
+            description="A number from min to max, true or false for a bool, an option index or option name "
+            'from options, or for "Mixer channel" a mixer channel path or handle such as mixer/"Drums".'
+        ),
     ],
 ) -> models.Knob:
     """Set one knob to a value in its own units (see min, max and options from list_params). One undo step.
 
-    A value out of range is an error; it is not clamped.
+    A value out of range is an error; it is not clamped. A knob with options takes an
+    option name or its number. "Mixer channel" takes a number or a mixer channel path.
+    A knob that a controller controls gives an error: change the controller instead.
+    Do not change an unused knob.
+    "Solo" of a mixer channel gives changed_channels: the other channels whose mute changed.
     """
     return models.Knob.model_validate(await call_lmms(ctx, "set_param", {"knob": knob, "value": value}))
 
@@ -820,6 +850,280 @@ async def save_project(
     if overwrite:
         params["overwrite"] = True
     return models.Saved.model_validate(await call_lmms(ctx, "save_project", params))
+
+
+# ---------------------------------------------------------------------------
+# Effects
+# ---------------------------------------------------------------------------
+
+ChainOwnerArg = Annotated[
+    str,
+    Field(
+        description='An instrument track, a sample track or a mixer channel: a handle or a path, for example '
+        'tracks/"Bass", mixer/"Drums" or mixer/0 (the master).'
+    ),
+]
+EffectArg = Annotated[
+    str,
+    Field(description='An effect handle or path from list_effects, for example tracks/"Bass"/effects/"Delay".'),
+]
+
+
+@mcp.tool(annotations=READ)
+async def find_effects(
+    ctx: Context[LmmsLink],
+    query: Annotated[
+        str | None,
+        Field(
+            description='Optional words, for example "echo stereo". Every word must be in the name, display name '
+            "or description; case is ignored. Omit for the built-in effects only."
+        ),
+    ] = None,
+    limit: Annotated[int | None, Field(ge=1, le=500, description="Most effects to give, 1-500. Default 50.")] = None,
+) -> models.FoundEffects:
+    """Search the effect plugins that add_effect can add: built-in effects first, then LADSPA effects.
+
+    Give an effect `name` to add_effect. A LADSPA name has the form ladspa:<file>/<label>, for
+    example ladspa:tap_echo/tap_stereo_echo. ladspa_count is the number of LADSPA effects
+    that a query can find. LV2 and VST effects cannot be added.
+    """
+    params: dict[str, Any] = {}
+    if query is not None:
+        params["query"] = query
+    if limit is not None:
+        params["limit"] = limit
+    return models.FoundEffects.model_validate(await call_lmms(ctx, "find_effects", params))
+
+
+@mcp.tool(annotations=READ)
+async def list_effects(ctx: Context[LmmsLink], target: ChainOwnerArg) -> models.EffectList:
+    """List the effects of a track or a mixer channel, in the order in which they run.
+
+    `enabled` is the switch of the whole chain. Bypass one effect with set_param on its
+    "Effect enabled" knob, and turn the chain off with the "Effects enabled" knob of its
+    owner. list_params on an effect gives its knobs. A Peak Controller gives the knobs it
+    controls in `targets`. A missing effect (kind "missing") has no knobs.
+    """
+    return models.EffectList.model_validate(await call_lmms(ctx, "list_effects", {"target": target}))
+
+
+@mcp.tool(annotations=EDIT)
+async def add_effect(
+    ctx: Context[LmmsLink],
+    target: ChainOwnerArg,
+    plugin: Annotated[
+        str,
+        Field(
+            description="A name from find_effects: a built-in name or display name (for example delay), "
+            "or ladspa:<file>/<label> (for example ladspa:tap_echo/tap_stereo_echo)."
+        ),
+    ],
+    position: Annotated[
+        int | None,
+        Field(ge=0, description="Optional place in the chain after the add, from 0. Default: the end."),
+    ] = None,
+) -> models.Effect:
+    """Add an effect to a track or a mixer channel, and turn its chain on. One undo step.
+
+    Call find_effects first. A LADSPA effect takes only its name ladspa:<file>/<label>.
+    LV2 and VST effects cannot be added. list_params on the new effect gives its knobs.
+    """
+    params: dict[str, Any] = {"target": target, "plugin": plugin}
+    if position is not None:
+        params["position"] = position
+    return models.Effect.model_validate(await call_lmms(ctx, "add_effect", params))
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def remove_effect(ctx: Context[LmmsLink], effect: EffectArg) -> models.EffectRemoved:
+    """Remove an effect with its settings. One undo step.
+
+    The index paths of later effects in the chain move down by one. For a Peak Controller,
+    `targets` gives the links that the removal cut; undo makes them again.
+    """
+    return models.EffectRemoved.model_validate(await call_lmms(ctx, "remove_effect", {"effect": effect}))
+
+
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def move_effect(
+    ctx: Context[LmmsLink],
+    effect: EffectArg,
+    position: Annotated[int, Field(ge=0, description="The place in the chain after the move, from 0.")],
+) -> models.Effect:
+    """Move an effect to another place in its own chain. One undo step; none if the place is the same."""
+    return models.Effect.model_validate(
+        await call_lmms(ctx, "move_effect", {"effect": effect, "position": position})
+    )
+
+
+@mcp.tool(annotations=EDIT)
+async def set_controller_targets(
+    ctx: Context[LmmsLink],
+    controller: Annotated[
+        str,
+        Field(description='A Peak Controller effect handle or path, for example mixer/"Kick"/effects/"Peak Controller".'),
+    ],
+    add: Annotated[
+        list[str] | None,
+        Field(description='Number knob handles or paths to link, for example [\'tracks/"Bass"/knobs/"Volume"\'].'),
+    ] = None,
+    remove: Annotated[
+        list[str] | None,
+        Field(description="Knob handles or paths to unlink, as list_effects gives them in targets."),
+    ] = None,
+    replace: Annotated[
+        bool,
+        Field(description="true takes over a knob that another controller controls. Ask the user first. Default false."),
+    ] = False,
+) -> models.ControllerTargets:
+    """Link knobs to a Peak Controller effect, or unlink them. This cannot be undone with undo.
+
+    Give at least one of add and remove. Removes happen before adds. Only number knobs; not a
+    knob of the same effect, and not a knob with automation. A knob that another controller
+    (for example a MIDI knob of the user) controls needs replace: ask the user first, because
+    the old link is lost. After an unlink, the knob goes back to its old value. If one entry is
+    wrong, nothing changes.
+    """
+    params: dict[str, Any] = {"controller": controller}
+    if add is not None:
+        params["add"] = add
+    if remove is not None:
+        params["remove"] = remove
+    if replace:
+        params["replace"] = True
+    return models.ControllerTargets.model_validate(await call_lmms(ctx, "set_controller_targets", params))
+
+
+# ---------------------------------------------------------------------------
+# Mixer
+# ---------------------------------------------------------------------------
+
+ChannelArg = Annotated[
+    str,
+    Field(description='A mixer channel handle or path, for example mixer/"Drums", mixer/1 or mixer/0 (the master).'),
+]
+
+
+@mcp.tool(annotations=READ)
+async def list_mixer_channels(
+    ctx: Context[LmmsLink],
+    channel: Annotated[
+        str | None, Field(description='Optional mixer channel handle or path, for example mixer/"Drums". Omit for all.')
+    ] = None,
+) -> models.MixerChannelList:
+    """List the mixer channels in mixer order, with volume, mute, solo, sends and the tracks on each.
+
+    Channel 0 is the master. `volume` (0 to 2) and a send `amount` (0 to 1) are the raw knob
+    values that set_param takes. list_params on a channel gives its knobs: "Volume", "Mute",
+    "Solo", "Effects enabled" and one knob for each send, named "Send to <channel name>".
+    """
+    params = {"channel": channel} if channel is not None else {}
+    return models.MixerChannelList.model_validate(await call_lmms(ctx, "list_mixer_channels", params))
+
+
+@mcp.tool(annotations=EDIT)
+async def add_mixer_channel(
+    ctx: Context[LmmsLink],
+    name: Annotated[
+        str | None,
+        Field(description="Optional name. It must contain a character that is not a space. Default: the LMMS name."),
+    ] = None,
+) -> models.MixerChannel:
+    """Add a mixer channel at the end of the mixer, with a send to the master at 1.0.
+
+    This cannot be undone with undo. To put a track on it, use set_param on the track's
+    "Mixer channel" knob with the channel's path or handle. While a channel is solo, the new
+    channel is muted until the solo goes off.
+    """
+    params = {"name": name} if name is not None else {}
+    return models.MixerChannel.model_validate(await call_lmms(ctx, "add_mixer_channel", params))
+
+
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def rename_mixer_channel(
+    ctx: Context[LmmsLink],
+    channel: ChannelArg,
+    name: Annotated[str, Field(description="The new name. It must contain a character that is not a space.")],
+) -> models.RenamedMixerChannel:
+    """Rename a mixer channel, also the master. This cannot be undone with undo; the result gives old_name.
+
+    Another channel can have the same name: then use the handle or the number.
+    """
+    return models.RenamedMixerChannel.model_validate(
+        await call_lmms(ctx, "rename_mixer_channel", {"channel": channel, "name": name})
+    )
+
+
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def move_mixer_channel(
+    ctx: Context[LmmsLink],
+    channel: ChannelArg,
+    position: Annotated[int, Field(ge=1, description="The channel number after the move, from 1 to the last channel.")],
+) -> models.MovedMixerChannel:
+    """Move a mixer channel to another number. Its tracks follow it. This cannot be undone with undo.
+
+    The master cannot move. automation_to_check lists the automation clips of "Mixer channel"
+    knobs: they keep their numbers, so they can now select another channel.
+    """
+    return models.MovedMixerChannel.model_validate(
+        await call_lmms(ctx, "move_mixer_channel", {"channel": channel, "position": position})
+    )
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def remove_mixer_channel(ctx: Context[LmmsLink], channel: ChannelArg) -> models.MixerChannelRemoved:
+    """Remove a mixer channel and its effects. Ask the user to confirm first: this cannot be undone.
+
+    The master cannot be removed. Its tracks go to the master (tracks_to_master). A channel whose
+    only send went to it gets a send to the master (channels_to_master). The sound can be louder,
+    because the effects of the channel are gone. Later channel numbers move down by one; see
+    automation_to_check.
+    """
+    return models.MixerChannelRemoved.model_validate(
+        await call_lmms(ctx, "remove_mixer_channel", {"channel": channel})
+    )
+
+
+@mcp.tool(annotations=EDIT)
+async def add_send(
+    ctx: Context[LmmsLink],
+    from_channel: Annotated[
+        str, Field(description='The channel that sends, for example mixer/"Drums". Not the master.')
+    ],
+    to_channel: Annotated[
+        str, Field(description='The channel that gets the sound, for example mixer/"Reverb" or mixer/0.')
+    ],
+    amount: Annotated[float | None, Field(ge=0, le=1, description="Optional amount, 0 to 1. Default 1.")] = None,
+    replace: Annotated[
+        bool,
+        Field(description="true makes this send the only output of the channel, in one edit. Default false."),
+    ] = False,
+) -> models.SendsChanged:
+    """Send the sound of one mixer channel to another. This cannot be undone with undo.
+
+    Without replace, the old sends stay, so the sound goes both ways. To change the amount
+    of a send that exists, use set_param on its path. A send cannot make a loop.
+    """
+    params: dict[str, Any] = {"from": from_channel, "to": to_channel}
+    if amount is not None:
+        params["amount"] = amount
+    if replace:
+        params["replace"] = True
+    return models.SendsChanged.model_validate(await call_lmms(ctx, "add_send", params))
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def remove_send(
+    ctx: Context[LmmsLink],
+    from_channel: Annotated[str, Field(description='The channel that sends, for example mixer/"Drums".')],
+    to_channel: Annotated[str, Field(description="The channel that gets the sound now, for example mixer/0.")],
+) -> models.SendsChanged:
+    """Remove a send. This cannot be undone with undo.
+
+    The last send of a channel can go: then the channel is silent, for example a kick that
+    only drives a Peak Controller. A Peak Controller link to the send's knob goes too.
+    """
+    return models.SendsChanged.model_validate(await call_lmms(ctx, "remove_send", {"from": from_channel, "to": to_channel}))
 
 
 def main() -> None:

@@ -111,7 +111,7 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
     if code == NOT_FOUND and reason == "wrong_kind":
         return (
             f"{message} Use a handle of the kind that this argument takes "
-            f"(a track, clip or knob).{_extras(data)}"
+            f"(a track, clip, knob, effect or mixer channel).{_extras(data)}"
         )
     if code == NOT_FOUND and reason == "not_found":
         handle = _detail("handle", data.get("handle"))
@@ -147,9 +147,18 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
             f"plugins that load this file, then load it there. This track's plugin loads: "
             f"{_names(data.get('valid'))}. Plugins that load this file: {_names(data.get('plugins'))}"
         )
-    if code == INVALID_PARAMS and reason in _HINTS:
-        return f"{message} {_HINTS[reason]}{_extras(data)}"
-    if code == NOT_ALLOWED and reason in _HINTS:
+    if code == INVALID_PARAMS and reason == "unknown_effect":
+        return (
+            f"{message} Nothing changed. Use a name from find_effects; a LADSPA effect takes only "
+            f"ladspa:<file>/<label>. Close names: {_names(data.get('matches'))}"
+        )
+    if code == INVALID_PARAMS and reason == "send_exists":
+        send = data.get("send", "its path")
+        return (
+            f"{message} Nothing changed. To change the amount, use set_param on {send}. To make this send "
+            f"the only output of the channel, set replace to true.{_extras(data)}"
+        )
+    if code in (INVALID_PARAMS, NOT_ALLOWED) and reason in _HINTS:
         return f"{message} {_HINTS[reason]}{_extras(data)}"
     if code in (INVALID_PARAMS, NOT_ALLOWED, NOT_FOUND):
         return message + _extras(data)
@@ -205,7 +214,8 @@ _HINTS = {
     "fixed_clip": "Nothing changed. The Pattern Editor has one clip for each pattern on each row.",
     "bad_step": "Nothing changed. Call list_patterns to see the step count.",
     "bad_point": "Nothing changed. Call get_automation to see the range and the points.",
-    "target_not_found": "Nothing changed. Call get_automation to see the linked knobs (targets).",
+    "target_not_found": "Nothing changed. Call get_automation (for a clip) or list_effects (for a Peak "
+    "Controller) to see the linked knobs (targets).",
     "range_mismatch": "Nothing changed. One clip controls only knobs with the same range and scale: "
     "use another automation clip for this knob.",
     "unknown_plugin": "Call list_plugins and use a name from it.",
@@ -227,6 +237,19 @@ _HINTS = {
     "load_failed": "The track may have changed: call undo to restore it, then try another file.",
     "nothing_to_undo": "The undo history is empty.",
     "nothing_to_redo": "There is nothing undone to redo.",
+    "unsupported_effect": "Nothing changed. Only built-in and LADSPA effects can be added: call find_effects.",
+    "effect_load_failed": "Nothing changed, and there is no undo step. Try another effect.",
+    "master_channel": "Nothing changed. The master (mixer/0) cannot move, cannot be removed and has no sends.",
+    "send_loop": "Nothing changed. Send to a channel that does not send back, for example the master mixer/0.",
+    "send_not_found": "Nothing changed. Call list_mixer_channels to see the sends of each channel.",
+    "controlled": "Nothing changed. To unlink the knob, use set_controller_targets with remove.",
+    "not_a_controller": "Nothing changed. Use a Peak Controller effect from list_effects.",
+    "already_controlled": "Nothing changed. Ask the user before you set replace to true: the old link is lost "
+    "and cannot come back with undo.",
+    "already_automated": "Nothing changed.",
+    "unsupported_knob": "Nothing changed. Link a number knob (type float or int).",
+    "controller_loop": "Nothing changed. Link a knob that is not on this effect, and not on an effect that "
+    "controls this one.",
 }
 
 
@@ -272,9 +295,19 @@ def _extras(data: dict[str, Any], sep: str = " ") -> str:
     for key in ("param", "reason", "index", "type", "kind", "plugin", "file", "valid", "options", "min", "max"):
         if key in data:
             parts.append(f"{key}: {_short(data[key])}")
+    if isinstance(data.get("controller"), dict):
+        parts.append(f"Controller: {_controller(data['controller'])}")
+    if isinstance(data.get("clips"), list):
+        parts.append(f"Clips: {_names([c.get('path') if isinstance(c, dict) else c for c in data['clips']])}")
     if not parts:
         return ""
     return f"{sep}({'; '.join(parts)})" if sep == " " else sep + ", ".join(parts)
+
+
+def _controller(controller: dict[str, Any]) -> str:
+    """A Peak Controller shows its path; other controllers show their kind."""
+    detail = controller.get("path") or controller.get("kind")
+    return f"{controller.get('name')} ({detail})"
 
 
 def _short(value: Any) -> str:

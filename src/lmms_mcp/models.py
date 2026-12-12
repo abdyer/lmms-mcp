@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, model_serializer
 
 from .units import TICKS_PER_BEAT, note_name, to_beats
 
@@ -100,6 +100,8 @@ class Track(Ref):
     volume: float | None = None
     pan: float | None = None
     mixer_channel: int | None = None
+    # Instrument and sample tracks: the number of effects in the chain
+    effect_count: int | None = None
 
 
 class TrackList(Result):
@@ -218,7 +220,43 @@ class PluginList(Result):
     plugins: list[Plugin]
 
 
-class Knob(Ref):
+class KnobData(Result):
+    """The knob table fields. LMMS gives a field only if it has a value, and so does the bridge."""
+
+    # The unit of value, min, max and step, for example "cents", "Hz" or "%". None: not known.
+    unit: str | None = None
+    # The real time at the current value, for a knob whose value is not a time
+    time_ms: float | None = None
+    # The names of the values from 0; set_param also takes a name
+    options: list[str] | None = None
+    # True if the knob does nothing on this instrument: do not change it
+    unused: bool | None = None
+    # A formula, a warning, or the knob that sets the range
+    description: str | None = None
+    # The controller that controls the knob; set_param on the knob is then an error
+    controller: Controller | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_empty_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        return {k: v for k, v in data.items() if not (v is None and k in _KNOB_DATA_FIELDS)}
+
+
+_KNOB_DATA_FIELDS = frozenset(("unit", "time_ms", "options", "unused", "description", "controller"))
+
+
+class Controller(Result):
+    # "peak", "midi" or "lfo"
+    kind: str
+    name: str
+    # Only a Peak Controller effect has a handle and a path
+    handle: str | None = None
+    path: str | None = None
+
+
+class Knob(KnobData):
+    handle: str
+    path: str
     name: str
     type: Literal["float", "int", "bool", "combo"] | str
     min: float
@@ -230,13 +268,14 @@ class Knob(Ref):
     log_scale: bool
     automated: bool
     controlled: bool
-    options: list[str] | None = None
 
 
 class KnobGroup(Result):
     path: str
     name: str
     count: int
+    # What makes the group do nothing, for example a switch that is off
+    description: str | None = None
 
 
 class Target(Result):
@@ -295,7 +334,7 @@ class PatternList(Result):
         )
 
 
-class AutomationTarget(Result):
+class AutomationTarget(KnobData):
     name: str
     # None for a knob that no track holds, for example the tempo
     handle: str | None
@@ -387,6 +426,122 @@ class Undone(Result):
 
 class Redone(Result):
     redone: bool = True
+
+
+class FoundEffect(Result):
+    # The string that add_effect takes: a built-in name, or ladspa:<file>/<label>
+    name: str
+    display_name: str
+    kind: Literal["built_in", "ladspa"] | str
+    # None for LADSPA effects
+    description: str | None
+
+
+class FoundEffects(Result):
+    effects: list[FoundEffect]
+    total: int
+    truncated: bool
+    ladspa_count: int
+
+
+class Effect(Ref):
+    index: int
+    name: str
+    # The string that add_effect takes; None for LV2, VST and missing effects
+    plugin: str | None
+    kind: Literal["built_in", "ladspa", "lv2", "vst", "missing"] | str
+    # Not there for a missing effect
+    enabled: bool | None = None
+    wet_dry: float | None = None
+    # Peak Controller effects only: the knobs that it controls
+    targets: list[AutomationTarget] | None = None
+
+
+class EffectList(Result):
+    target: Ref
+    # The switch of the whole chain ("Effects enabled")
+    enabled: bool
+    effects: list[Effect]
+
+
+class RemovedEffect(Ref):
+    name: str
+
+
+class EffectRemoved(Result):
+    removed: RemovedEffect
+    # The links that the removal of a Peak Controller cut; empty for other effects
+    targets: list[AutomationTarget]
+
+
+class Send(Ref):
+    # The path and the number of the channel that gets the sound
+    to: str
+    to_index: int
+    # 0 to 1; set it with set_param on the send's path
+    amount: float
+
+
+class RemovedSend(Result):
+    to: str
+    to_index: int
+    amount: float
+
+
+class MixerChannel(Ref):
+    index: int
+    name: str
+    # 0 to 2, the raw "Volume" knob value
+    volume: float
+    muted: bool
+    solo: bool
+    effects_enabled: bool
+    effect_count: int
+    sends: list[Send]
+    # The tracks and Pattern Editor rows that use the channel
+    tracks: list[Ref]
+
+
+class MixerChannelList(Result):
+    channels: list[MixerChannel]
+
+
+class RenamedMixerChannel(MixerChannel):
+    old_name: str
+
+
+class MovedMixerChannel(MixerChannel):
+    # Automation clips that control a "Mixer channel" knob: their numbers did not change
+    automation_to_check: list[Ref]
+
+
+class SendsChanged(MixerChannel):
+    removed_sends: list[RemovedSend]
+
+
+class RemovedChannel(Ref):
+    name: str
+    index: int
+
+
+class MixerChannelRemoved(Result):
+    removed: RemovedChannel
+    tracks_to_master: list[Ref]
+    channels_to_master: list[Ref]
+    automation_to_check: list[Ref]
+
+
+class ReplacedTarget(AutomationTarget):
+    # The controller that the knob had before
+    controller: Controller
+
+
+class ControllerTargets(Result):
+    controller: Ref
+    targets: list[AutomationTarget]
+    linked: int
+    unlinked: int
+    replaced: list[ReplacedTarget]
 
 
 class Saved(Result):
