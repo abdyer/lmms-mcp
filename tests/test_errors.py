@@ -199,6 +199,8 @@ REASONS = {
     (-32602, "not_a_note_length"): ("The sync length must be a note length.", {"param": "sync"}),
     (-32602, "off_step"): ("The value must be on the step of the knob (0.5).", {"param": "min", "step": 0.5}),
     (-32602, "empty_range"): ("The range is empty: 'min' and 'max' are the same.", {"param": "max", "min": 3, "max": 3}),
+    (-32602, "unknown_kind"): ("'xy' is not a controller kind.", {"param": "kind", "kinds": ["lfo", "macro"]}),
+    (-32602, "no_range_on_macro_input"): ("The MIDI input of a Macro has no range.", {"param": "max"}),
     (-32602, "unknown_field"): ("add[0]: 'low' is not a field of an entry. The fields are 'knob', 'min' and 'max'.",
                                 {"param": "add", "index": 0, "field": "low"}),
 }
@@ -366,3 +368,12 @@ def test_range_errors_say_what_to_do():
     assert "must differ" in t and "min above max" in t
     t = text(-32602, "add[0]: 'low' is not a field.", {"reason": "unknown_field", "param": "add", "index": 0, "field": "low"})
     assert '"knob", "min" and "max"' in t and "field: low" in t
+
+
+def test_macro_errors_say_what_to_do():
+    t = text(-32602, "'xy' is not a controller kind.", {"reason": "unknown_kind", "param": "kind", "kinds": ["lfo", "macro"]})
+    assert 'Use kind "lfo" or "macro"' in t and "Nothing was added." in t and "kinds: " in t
+    t = text(-32602, "The MIDI input of a Macro has no range.", {"reason": "no_range_on_macro_input", "param": "min"})
+    assert "omit min and max" in t and '{"knob", "min", "max"}' in t and "param: min" in t
+    # Not the text of a range end out of range
+    assert "null for the limit" not in t

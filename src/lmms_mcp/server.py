@@ -69,6 +69,11 @@ list_controllers, add_controller, rename_controller and remove_controller. Link 
 LFO with set_controller_targets. "Oscillator speed" is the period in \
 seconds, not a frequency.
 
+Macro: add_controller kind "macro" gives one knob, "Value" (0 to 1). Link targets to it \
+with set_controller_targets and link ranges. set_midi_controller on "Value" sets the \
+Macro's own MIDI input (no range), so the APC, set_param and automation all move it; the \
+last write wins. A link on "Value" stops all three.
+
 Link range: min and max are the knob values at controller 0 and 1, in the knob's \
 units (option names on a knob with options). min above max inverts the link. Set them \
 with set_controller_targets (add {"knob", "min", "max"}) or set_midi_controller. \
@@ -1089,8 +1094,8 @@ async def set_controller_targets(
     controller: Annotated[
         str,
         Field(
-            description='A Peak Controller effect or a rack LFO controller: a handle or a path, for example '
-            'mixer/"Kick"/effects/"Peak Controller" or controllers/"Master LFO".'
+            description='A Peak Controller effect or a rack controller (LFO or Macro): a handle or a path, for '
+            'example mixer/"Kick"/effects/"Peak Controller" or controllers/"Master LFO".'
         ),
     ],
     add: Annotated[
@@ -1180,6 +1185,10 @@ async def set_midi_controller(
     song saves the link. A knob with automation is refused, and so is "Mixer channel". If
     anything is wrong, nothing changes.
 
+    Macro: on a Macro "Value", this sets the Macro's own MIDI input and makes no link (via:
+    macro_input; midi: the new input; replaced: the old one). There is no min or max: link
+    ranges go on the Macro targets. cc null removes the input.
+
     APC Key 25 (first model): knobs 1 to 8 send CC 48 to 55 on channel 1.
     """
     params: dict[str, Any] = {"knob": knob, "cc": cc}
@@ -1202,7 +1211,8 @@ async def set_midi_controller(
 
 RackControllerArg = Annotated[
     str,
-    Field(description='An LFO controller handle or path, for example controllers/"Master LFO" or controllers/0.'),
+    Field(description='A rack controller (LFO or Macro) handle or path, for example controllers/"Master LFO" or '
+          'controllers/0.'),
 ]
 
 
@@ -1211,17 +1221,19 @@ async def list_controllers(
     ctx: Context[LmmsLink],
     controller: Annotated[
         str | None,
-        Field(description='Optional LFO controller handle or path, for example controllers/"Master LFO". Omit for all.'),
+        Field(description='Optional rack controller handle or path, for example controllers/"Master LFO". Omit '
+              "for all."),
     ] = None,
 ) -> models.RackControllerList:
-    """List the LFO controllers of the Controller Rack, with their knob values and the knobs they control.
+    """List the LFO and Macro controllers of the Controller Rack, with their knob values and the knobs they control.
 
-    `knobs` gives the six knobs by name: "Base value", "Oscillator speed" (the period in
+    `kind` is "lfo" or "macro". A Macro has one knob, "Value" (0 to 1), and `midi`: its MIDI
+    input (cc, channel, inputs) or null. An LFO gives six knobs by name: "Base value", "Oscillator speed" (the period in
     seconds, not a frequency), "Oscillator amount", "Oscillator phase", "Oscillator
     waveform" and "Frequency Multiplier" (option names). Change a knob with set_param on
     controllers/"Name"/knobs/"Knob name"; list_params on the LFO gives the ranges. Each
     entry of `targets` gives the range of its link (min and max). Other kinds of rack
-    controller are not listed.
+    controller are not listed. `index` and controllers/<n> count LFOs and Macros.
     """
     params = {"controller": controller} if controller is not None else {}
     return models.RackControllerList.model_validate(await call_lmms(ctx, "list_controllers", params))
@@ -1232,23 +1244,33 @@ async def add_controller(
     ctx: Context[LmmsLink],
     name: Annotated[
         str,
-        Field(description='The LFO name, for example "Master LFO". It must contain a character that is not a space.'),
+        Field(description='The controller name, for example "Master LFO". It must contain a character that is '
+              "not a space."),
     ],
     knobs: Annotated[
         dict[str, bool | int | float | str] | None,
         Field(
             description='Optional start values by knob name, with the set_param rules, for example '
-            '{"Oscillator speed": 8, "Oscillator waveform": "Triangle"}. Default: the LMMS values.'
+            '{"Oscillator speed": 8, "Oscillator waveform": "Triangle"}, or {"Value": 0.5} on a Macro. '
+            "Default: the LMMS values."
         ),
     ] = None,
+    kind: Annotated[
+        str | None,
+        Field(description='Optional. "lfo" (default) or "macro". A Macro has one knob, "Value" (0 to 1).'),
+    ] = None,
 ) -> models.RackController:
-    """Add an LFO controller at the end of the Controller Rack. This cannot be undone with undo.
+    """Add an LFO or Macro controller at the end of the Controller Rack. This cannot be undone with undo.
 
-    The knobs get their values before the LFO starts, so it never runs with the defaults.
-    If one value is wrong, nothing is added. Another controller can have the same name:
-    then use the handle or controllers/<n>. Then link knobs with set_controller_targets.
+    The knobs get their values before the controller starts, so it never runs with the
+    defaults. If one value is wrong, nothing is added. Another controller can have the same
+    name: then use the handle or controllers/<n>. Then link knobs with
+    set_controller_targets. A Macro holds one value, "Value", that set_param, an automation
+    clip and its MIDI input (set_midi_controller on "Value") can move.
     """
     params: dict[str, Any] = {"name": name}
+    if kind is not None:
+        params["kind"] = kind
     if knobs is not None:
         params["knobs"] = knobs
     return models.RackController.model_validate(await call_lmms(ctx, "add_controller", params))
@@ -1260,7 +1282,7 @@ async def rename_controller(
     controller: RackControllerArg,
     name: Annotated[str, Field(description="The new name. It must contain a character that is not a space.")],
 ) -> models.RenamedRackController:
-    """Rename an LFO controller of the Controller Rack. This cannot be undone with undo; the result gives old_name.
+    """Rename an LFO or Macro controller of the Controller Rack. This cannot be undone with undo; the result gives old_name.
 
     The handle stays the same; the name path changes.
     """
@@ -1271,7 +1293,7 @@ async def rename_controller(
 
 @mcp.tool(annotations=DESTRUCTIVE)
 async def remove_controller(ctx: Context[LmmsLink], controller: RackControllerArg) -> models.RackControllerRemoved:
-    """Remove an LFO controller from the Controller Rack. Ask the user to confirm first: this cannot be undone; the links are cut.
+    """Remove an LFO or Macro controller from the Controller Rack. Ask the user to confirm first: this cannot be undone; the links are cut.
 
     Each knob that it controlled goes back to its own value; `targets` lists them, so you
     can link them again. automation_to_check lists the automation clips of its knobs: they
