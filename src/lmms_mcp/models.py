@@ -665,8 +665,18 @@ class MacroMidiInput(Result):
     cc: int
     # 0 is all channels
     channel: int
-    # The input devices; empty is all inputs
+    # The input devices that are connected; empty (with no missing) is all inputs
     inputs: list[str]
+    # The saved input devices that are not connected. The Macro connects each one when it comes back.
+    # An older LMMS does not give it. Only shown when it is not empty.
+    missing: list[str] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _drop_empty_missing(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if not data.get("missing"):
+            data.pop("missing", None)
+        return data
 
 
 class RackController(Ref):
@@ -765,3 +775,10 @@ class MidiDevices(Result):
     has_device_list: bool
     inputs: list[MidiInput]
     outputs: list[MidiOutput]
+    # None, or a text when the MIDI driver cannot work (for example CoreMIDI cannot connect).
+    # Then the lists are empty until the user restarts LMMS. An older LMMS does not give it.
+    driver_error: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_missing_driver_error(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _drop_unset(self, handler(self), ("driver_error",))
