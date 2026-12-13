@@ -3,8 +3,8 @@ from __future__ import annotations
 from lmms_mcp.errors import LmmsReplyError, describe
 
 
-def text(code, message, data=None):
-    return LmmsReplyError(code, message, data).text
+def text(code, message, data=None, method=None):
+    return LmmsReplyError(code, message, data, method).text
 
 
 def test_busy_asks_the_user_to_close_dialogs():
@@ -140,6 +140,11 @@ REASONS = {
     (-32012, "symlink"): ("The file is a symbolic link.", {"file": "/a/b.mmp"}),
     (-32012, "write_failed"): ("LMMS could not write the file.", {"file": "/a/b.mmp"}),
     (-32012, "no_file"): ("The project has no file yet. Give a 'path'.", {}),
+    (-32012, "unsaved_changes"): ("The song has unsaved changes.", {"modified": True, "recovered": False}),
+    (-32012, "not_readable"): ("LMMS cannot read this file.", {"file": "/a/b.mmp"}),
+    (-32012, "not_a_project"): ("The file is not an LMMS project (it has no head).", {"file": "/a/b.mmp"}),
+    (-32012, "not_a_song"): ("The file is not an LMMS song.", {"file": "/a/b.mmp"}),
+    (-32012, "local_plugins"): ("The project contains local paths to plugins.", {"file": "/a/b.mmp"}),
     (-32012, "plugin_load_failed"): ("The plugin 'x' did not load.", {"param": "plugin"}),
     (-32012, "nothing_to_undo"): ("There is nothing to undo.", {}),
     (-32602, "no_file_support"): ("The plugin of this track cannot load files.", {"param": "track", "plugin": "kicker"}),
@@ -377,3 +382,34 @@ def test_macro_errors_say_what_to_do():
     assert "omit min and max" in t and '{"knob", "min", "max"}' in t and "param: min" in t
     # Not the text of a range end out of range
     assert "null for the limit" not in t
+
+
+def test_unsaved_changes_say_what_to_do():
+    t = text(-32012, "The song has unsaved changes.", {"reason": "unsaved_changes", "modified": True, "recovered": False})
+    assert t.startswith("The song has unsaved changes. Nothing changed.")
+    assert "save_project" in t and "ask the user" in t and "discard true" in t
+    assert "reason: unsaved_changes" in t and "modified: True" in t and "recovered: False" in t
+    t = text(-32012, "The song was recovered after a crash and is not saved.",
+             {"reason": "unsaved_changes", "modified": False, "recovered": True})
+    assert "recovered: True" in t
+
+
+def test_open_project_file_errors_say_what_to_do():
+    for reason, words in (("not_readable", "permissions"), ("not_a_project", "not an LMMS file"),
+                          ("not_a_song", "Use a song file"), ("local_plugins", "Do not try this file again")):
+        t = text(-32012, "Refused.", {"reason": reason, "file": "/music/x.mmp"}, method="open_project")
+        assert t.startswith("Refused. Nothing changed."), reason
+        assert words in t and "file: /music/x.mmp" in t, reason
+
+
+def test_a_reason_can_have_a_text_for_one_method():
+    # open_project: the song file is not a sample, and nothing was undoable
+    t = text(-32602, "The file does not exist.", {"reason": "file_not_found", "param": "path"}, method="open_project")
+    assert "Ask the user for the path of the song file." in t and "find_files" not in t
+    t = text(-32012, "LMMS could not load the file.", {"reason": "load_failed", "file": "/m/a.mmp"},
+             method="open_project")
+    assert "The current song is still open." in t and "undo" not in t and "file: /m/a.mmp" in t
+    # load_file keeps its texts, with or without the method
+    for method in ("load_file", None):
+        assert "find_files" in text(-32602, "The file does not exist.", {"reason": "file_not_found"}, method)
+        assert "call undo" in text(-32012, "Did not load.", {"reason": "load_failed"}, method)

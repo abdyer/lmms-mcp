@@ -4,7 +4,7 @@ An MCP server that lets an MCP client (for example Claude Code) control a runnin
 [LMMS](https://lmms.io) through the LMMS local control socket. You hear each change
 live: the model can add instrument tracks, write MIDI clips, turn knobs, add effects,
 route mixer channels, duck a bass under a kick, connect tracks to MIDI devices, change the
-tempo, play and loop the song, undo, and save.
+tempo, play and loop the song, undo, save, and open a song.
 
 **Status: work in progress.** The control socket is not in LMMS yet. It is proposed in a
 pull request to LMMS/lmms. Until it is merged, build LMMS from the `control-socket`
@@ -57,7 +57,7 @@ There is one tool for each control socket method:
 | `get_notes` | `set_param` |
 | `list_plugins` | `set_tempo`, `transport`, `set_loop` |
 | `list_params` | `undo`, `redo` |
-| `find_files` | `save_project` |
+| `find_files` | `save_project`, `open_project` |
 | `get_automation` | `add_automation_track`, `add_automation_clip`, `set_automation`, `set_automation_targets` |
 | `find_effects`, `list_effects` | `add_effect`, `remove_effect`, `move_effect` |
 | `list_mixer_channels` | `add_mixer_channel`, `rename_mixer_channel`, `move_mixer_channel`, `remove_mixer_channel` |
@@ -145,6 +145,12 @@ There is one tool for each control socket method:
   can all move "Value", and the last write wins. A link on "Value" stops all three. Rack
   entries show `kind`, and a Macro shows `midi`. This needs an LMMS with the Macro
   controller on the control socket.
+- Open a song: `open_project` opens a `.mmp` or `.mmpz` file (an absolute path), like
+  File > Open, with no dialog. When the song has unsaved changes, LMMS refuses: save first
+  with `save_project`, or give `discard: true` to lose the changes. The open stops playback
+  and cannot be undone. All old handles become invalid, so the model lists again.
+  `load_errors` lists the problems of the load, for example missing plugins or samples.
+  This needs an LMMS with `open_project` on the control socket.
 - MIDI devices: `list_midi_devices` gives the MIDI inputs and outputs that LMMS knows, by
   their full names, for example `APC Key 25:APC Key 25`. `set_midi_devices` chooses the
   devices of an instrument track or a Pattern Editor row, and `list_tracks` shows them in

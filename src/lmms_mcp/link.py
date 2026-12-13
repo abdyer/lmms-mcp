@@ -47,6 +47,8 @@ class Session:
     info: ConnectionInfo
     protocol: int
     lmms: str
+    # The handle generation at hello time. It is old after an open (open_project or File > Open).
+    # Do not use it to check handles: LMMS checks them.
     gen: str
     methods: tuple[str, ...]
 
@@ -182,6 +184,7 @@ class LmmsLink:
                 int(error.get("code", 0)),
                 str(error.get("message", "")),
                 data if isinstance(data, dict) else None,
+                method,
             )
             if exc.code == INVALID_TOKEN or method == "hello":
                 # LMMS closes the connection after a refused hello
