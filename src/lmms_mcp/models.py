@@ -742,6 +742,14 @@ class Saved(Result):
     modified: bool
 
 
+class Opened(Result):
+    file: str
+    # The new handle generation. All older handles are invalid.
+    gen: str
+    # The problems of the load, for example a missing plugin or sample. Empty when there are none.
+    load_errors: list[str] = Field(default_factory=list)
+
+
 class MidiInput(Result):
     name: str
     # True for the device that the LMMS setting gives to the track with the focus

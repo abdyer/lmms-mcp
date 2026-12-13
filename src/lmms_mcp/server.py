@@ -38,9 +38,9 @@ A pitch is a MIDI number or a note name: C4 = 60, F#3, Bb2. Note volume is 0 to 
 
 Objects: tracks, clips, effects, mixer channels, rack controllers and knobs have a handle (for example \
 "a91f:track:12") and a path (for example tracks/"Bass", tracks/0/clips/2, \
-tracks/"Bass"/knobs/"Volume"). Every tool that takes an object accepts either. A handle is \
-valid until the project is replaced (New or Open) or the object is deleted or undone; \
-then list again. Paths with an index change when objects are added or removed. \
+tracks/"Bass"/knobs/"Volume"). Tools accept either. A handle is \
+valid until the project is replaced (New, Open or open_project) or the object is \
+deleted or undone; then list again. Index paths change when objects are added or removed. \
 Pattern Editor rows are pattern_editor/"Kick"; clip n of a row is pattern n; edit \
 its steps with set_steps. \
 When names repeat at one level of a knob path, each one has #<n> after the name, \
@@ -54,7 +54,7 @@ Put a track on a channel with set_param on its "Mixer channel" knob and the chan
 path. Some switches have socket names: "Filter enabled", "Arpeggio enabled", \
 "Osc 1 wavetable enabled".
 
-Knobs: do not change a knob with unused: true; it does nothing on that instrument.
+Knobs: do not change a knob with unused: true; it does nothing.
 
 Ducking (sidechain): add_effect "Peak Controller" to the kick track or its mixer \
 channel, then set_controller_targets with add: the bass "Volume" or a channel "Volume". \
@@ -87,7 +87,7 @@ automation clip on the knob wins over sync. A controller link keeps sync, but sy
 nothing until the link is removed. off_beat_syncs and sync_off_beat show synced knobs \
 off the beat.
 
-Automation: an automation clip with knob links but no points loses its links when the \
+Automation: a clip with knob links but no points loses its links when the \
 project is saved and opened again. Give a linked clip at least one point.
 
 MIDI devices: a track plays from a MIDI keyboard or pad controller when \
@@ -98,17 +98,18 @@ Link a hardware knob (a MIDI CC) to an LMMS knob with set_midi_controller.
 
 Files: to play a sample, call find_files, then add_instrument_track with a plugin \
 whose needs_file is true, then load_file. \
-load_file never changes the plugin: the file type must be in its file_types.
+load_file never changes the plugin: the file type must be in its file_types. \
+open_project opens a song: save_project first, or ask the user before discard.
 
 To repeat a loop, use duplicate_clip, not one add call for each copy.
 
 Normal order: get_project_summary, then list_tracks, list_clips, get_notes or \
 list_params, then edit. Call list_plugins before add_instrument_track, find_effects \
 before add_effect, and list_params before set_param. One edit call is one undo step. \
-undo acts on the shared LMMS undo history, which also holds the user's own edits. \
+undo can also undo the user's own edits. \
 The add_*_track tools, remove_track, the mixer channel and send tools, \
-set_automation_targets, set_controller_targets, set_midi_controller, set_loop and the rack \
-controller tools cannot be undone; ask the user before you remove a track, and ask the \
+set_automation_targets, set_controller_targets, set_midi_controller, set_loop, open_project and \
+the rack controller tools cannot be undone; ask the user before you remove a track, and ask the \
 user before you remove a mixer channel or a rack controller.
 """
 
@@ -981,6 +982,32 @@ async def save_project(
     if overwrite:
         params["overwrite"] = True
     return models.Saved.model_validate(await call_lmms(ctx, "save_project", params))
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def open_project(
+    ctx: Context[LmmsLink],
+    path: Annotated[str, Field(description="Absolute path of a song file that ends in .mmp or .mmpz.")],
+    discard: Annotated[
+        bool,
+        Field(
+            description="true opens the song also when the current song has unsaved changes. The changes are "
+            "lost. Ask the user first."
+        ),
+    ] = False,
+) -> models.Opened:
+    """Open a song file, like File > Open. It replaces the current song and never opens a dialog.
+
+    When the current song has unsaved changes, LMMS refuses. Save first with save_project, or
+    ask the user and then give discard true. The open stops playback. It cannot be undone.
+
+    After the open, all old handles are invalid: call get_project_summary and list_tracks again.
+    load_errors lists the problems of the load, for example missing plugins or samples.
+    """
+    params: dict[str, Any] = {"path": path}
+    if discard:
+        params["discard"] = True
+    return models.Opened.model_validate(await call_lmms(ctx, "open_project", params))
 
 
 # ---------------------------------------------------------------------------

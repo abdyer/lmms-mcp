@@ -47,6 +47,8 @@ class Session:
     info: ConnectionInfo
     protocol: int
     lmms: str
+    # The handle generation at hello time. It is old after an open (open_project or File > Open).
+    # Do not use it to check handles: LMMS checks them.
     gen: str
     methods: tuple[str, ...]
 

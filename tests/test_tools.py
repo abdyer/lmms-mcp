@@ -163,6 +163,7 @@ RESULTS: dict[str, Any] = {
     "undo": {},
     "redo": {},
     "save_project": {"file": "/music/song.mmpz", "modified": False},
+    "open_project": {"file": "/music/other.mmpz", "gen": "b72c", "load_errors": []},
     "load_file": {
         **TRACK_ENTRY, "name": "kick01",
         "instrument": {"name": "audiofileprocessor", "display_name": "AudioFileProcessor"},
@@ -422,6 +423,10 @@ CALLS = [
      {"controller": "e", "add": [{"knob": "k", "low": 1}]}),
     ("save_project", {}, {}),
     ("save_project", {"path": "/music/a.mmp", "overwrite": True}, {"path": "/music/a.mmp", "overwrite": True}),
+    # discard goes to LMMS only when it is true
+    ("open_project", {"path": "/music/a.mmpz"}, {"path": "/music/a.mmpz"}),
+    ("open_project", {"path": "/music/a.mmp", "discard": False}, {"path": "/music/a.mmp"}),
+    ("open_project", {"path": "/music/a.mmp", "discard": True}, {"path": "/music/a.mmp", "discard": True}),
 ]
 
 
@@ -1479,7 +1484,9 @@ async def test_the_primer_is_there_and_short():
                  "null puts an end back to the knob's limit", "replace resets the range", "link range",
                  'add_controller kind "macro"', 'one knob, "Value" (0 to 1)', "set_controller_targets and link ranges",
                  'set_midi_controller on "Value"', "own MIDI input (no range)", "the APC, set_param and automation",
-                 "the last write wins", 'A link on "Value" stops all three'):
+                 "the last write wins", 'A link on "Value" stops all three',
+                 "open_project opens a song", "save_project first", "ask the user before discard",
+                 "(New, Open or open_project)", "set_loop, open_project and"):
         assert word in instructions, word
 
 
@@ -1541,3 +1548,50 @@ async def test_set_midi_controller_refuses_a_cc_out_of_range(client_for, fake):
         result = await client.call_tool("set_midi_controller", {"knob": "k", "cc": 128})
     assert result.is_error
     assert fake.sent == []
+
+
+# ---------------------------------------------------------------------------
+# open_project
+# ---------------------------------------------------------------------------
+
+
+async def test_open_project_gives_the_file_the_new_gen_and_the_load_errors(client_for, fake):
+    opened = {"file": "/music/old.mmp", "gen": "c3d4",
+              "load_errors": ["The plugin 'zynaddsubfx' is not installed.", "Sample not found: /x/kick.wav"]}
+    fake.handler = lambda method, params: opened
+    async with client_for() as client:
+        result = await client.call_tool("open_project", {"path": "/music/old.mmp"})
+    assert not result.is_error, result.content[0].text
+    assert result.structured_content == opened
+
+
+async def test_open_project_without_load_errors_gives_an_empty_list(client_for, fake):
+    o = await call(client_for, fake, "open_project", {"path": "/music/other.mmpz"})
+    assert o == {"file": "/music/other.mmpz", "gen": "b72c", "load_errors": []}
+
+
+async def test_unsaved_changes_reach_the_model(client_for, fake):
+    fake.script = [
+        FakeError(-32012, "The song has unsaved changes.", {"reason": "unsaved_changes", "file": "/music/song.mmpz"}),
+    ]
+    async with client_for() as client:
+        result = await client.call_tool("open_project", {"path": "/music/other.mmpz"})
+    assert result.is_error
+    t = result.content[0].text
+    assert "Nothing changed." in t and "save_project" in t and "discard true" in t and "ask the user" in t
+
+
+async def test_the_open_project_description_states_the_rules():
+    listed, _ = await tools()
+    tool = {t.name: t for t in listed}["open_project"]
+    assert tool.annotations.destructive_hint is True
+    assert not tool.annotations.read_only_hint
+    text = " ".join(tool.description.split())
+    for words in ("save_project", "discard true", "never opens a dialog", "stops playback", "cannot be undone",
+                  "all old handles are invalid", "list_tracks again", "load_errors", "missing plugins or samples"):
+        assert words in text, words
+    schema = tool.input_schema
+    assert schema["required"] == ["path"]
+    assert ".mmpz" in schema["properties"]["path"]["description"]
+    assert "Ask the user first" in schema["properties"]["discard"]["description"]
+    assert schema["properties"]["discard"]["default"] is False

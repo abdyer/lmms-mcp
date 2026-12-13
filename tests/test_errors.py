@@ -140,6 +140,7 @@ REASONS = {
     (-32012, "symlink"): ("The file is a symbolic link.", {"file": "/a/b.mmp"}),
     (-32012, "write_failed"): ("LMMS could not write the file.", {"file": "/a/b.mmp"}),
     (-32012, "no_file"): ("The project has no file yet. Give a 'path'.", {}),
+    (-32012, "unsaved_changes"): ("The song has unsaved changes.", {"file": "/a/b.mmp"}),
     (-32012, "plugin_load_failed"): ("The plugin 'x' did not load.", {"param": "plugin"}),
     (-32012, "nothing_to_undo"): ("There is nothing to undo.", {}),
     (-32602, "no_file_support"): ("The plugin of this track cannot load files.", {"param": "track", "plugin": "kicker"}),
@@ -377,3 +378,10 @@ def test_macro_errors_say_what_to_do():
     assert "omit min and max" in t and '{"knob", "min", "max"}' in t and "param: min" in t
     # Not the text of a range end out of range
     assert "null for the limit" not in t
+
+
+def test_unsaved_changes_say_what_to_do():
+    t = text(-32012, "The song has unsaved changes.", {"reason": "unsaved_changes", "file": "/music/song.mmpz"})
+    assert t.startswith("The song has unsaved changes. Nothing changed.")
+    assert "save_project" in t and "ask the user" in t and "discard true" in t
+    assert "reason: unsaved_changes" in t and "file: /music/song.mmpz" in t
