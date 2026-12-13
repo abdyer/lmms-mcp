@@ -382,6 +382,11 @@ CALLS = [
         {"name": "Master LFO", "knobs": {"Oscillator speed": 8, "Oscillator waveform": "Triangle", "Base value": 0.5}},
         {"name": "Master LFO", "knobs": {"Oscillator speed": 8, "Oscillator waveform": "Triangle", "Base value": 0.5}},
     ),
+    ("add_controller", {"name": "Filter", "kind": "macro"}, {"name": "Filter", "kind": "macro"}),
+    ("add_controller", {"name": "Filter", "kind": "macro", "knobs": {"Value": 0.5}},
+     {"name": "Filter", "kind": "macro", "knobs": {"Value": 0.5}}),
+    # Another kind goes to LMMS, which gives unknown_kind
+    ("add_controller", {"name": "X", "kind": "xy"}, {"name": "X", "kind": "xy"}),
     ("rename_controller", {"controller": "controllers/0", "name": "Master LFO"}, {"controller": "controllers/0", "name": "Master LFO"}),
     ("remove_controller", {"controller": "g:controller:60"}, {"controller": "g:controller:60"}),
     ("list_midi_devices", {}, {}),
@@ -1034,6 +1039,131 @@ async def test_an_unknown_lfo_knob_name_gives_the_names(client_for, fake):
     assert '"Oscillator speed"' not in text and "Oscillator speed" in text
 
 
+MACRO_REF = {"handle": "g:controller:61", "path": 'controllers/"Filter"'}
+MACRO_MIDI = {"cc": 48, "channel": 1, "inputs": ["APC Key 25:APC Key 25"]}
+MACRO = {**MACRO_REF, "index": 1, "name": "Filter", "kind": "macro", "knobs": {"Value": 0.25}, "targets": [LFO_TARGET],
+         "midi": MACRO_MIDI}
+MACRO_CONTROLLER = {"kind": "macro", "name": "Filter", **MACRO_REF}
+MACRO_VALUE = {"name": "Filter>Value", "handle": "g:knob:9", "path": 'controllers/"Filter"/knobs/"Value"'}
+
+
+async def test_list_controllers_gives_the_kind_and_the_macro_midi_input(client_for, fake):
+    no_input = {**MACRO, "index": 2, "name": "Drive", "midi": None}
+    fake.handler = lambda method, params: {"controllers": [{**LFO, "kind": "lfo"}, MACRO, no_input]}
+    async with client_for() as client:
+        result = await client.call_tool("list_controllers", {})
+    assert not result.is_error, result.content[0].text
+    lfo, macro, drive = result.structured_content["controllers"]
+    assert lfo == {**LFO, "kind": "lfo"}
+    # An LFO has no MIDI input: the field is not there
+    assert "midi" not in lfo
+    assert macro == MACRO
+    # A Macro with no input gives midi null
+    assert drive["midi"] is None
+
+
+async def test_rack_entries_from_an_lmms_without_kind_give_no_kind(client_for, fake):
+    rack = await call(client_for, fake, "list_controllers")
+    assert "kind" not in rack["controllers"][0] and "midi" not in rack["controllers"][0]
+    summary = await call(client_for, fake, "get_project_summary")
+    assert "kind" not in summary["controllers"][0]
+
+
+async def test_add_controller_makes_a_macro(client_for, fake):
+    fake.handler = lambda method, params: {**MACRO, "targets": [], "midi": None}
+    async with client_for() as client:
+        result = await client.call_tool("add_controller", {"name": "Filter", "kind": "macro", "knobs": {"Value": 0.25}})
+    assert not result.is_error, result.content[0].text
+    assert fake.sent[-1]["params"] == {"name": "Filter", "kind": "macro", "knobs": {"Value": 0.25}}
+    content = result.structured_content
+    assert (content["kind"], content["knobs"], content["midi"]) == ("macro", {"Value": 0.25}, None)
+
+
+async def test_the_summary_and_a_controlled_knob_give_the_kind(client_for, fake):
+    summary = {**RESULTS["get_project_summary"], "controllers": [
+        {**LFO_REF, "name": "Master LFO", "kind": "lfo"}, {**MACRO_REF, "name": "Filter", "kind": "macro"},
+    ]}
+    cutoff = {**KNOB, "name": "Cutoff frequency", "controlled": True, "controller": MACRO_CONTROLLER}
+    fake.handler = lambda method, params: (
+        summary if method == "get_project_summary" else {"target": LFO_REF, "knobs": [cutoff], "groups": []}
+    )
+    async with client_for() as client:
+        s = await client.call_tool("get_project_summary", {})
+        params = await client.call_tool("list_params", {"target": 'tracks/"Bass"'})
+    assert not s.is_error, s.content[0].text
+    assert not params.is_error, params.content[0].text
+    assert [c["kind"] for c in s.structured_content["controllers"]] == ["lfo", "macro"]
+    assert params.structured_content["knobs"][0]["controller"] == MACRO_CONTROLLER
+
+
+async def test_set_midi_controller_on_a_macro_value_sets_its_input(client_for, fake):
+    old = {"cc": 49, "channel": 0, "inputs": []}
+    fake.handler = lambda method, params: {
+        "knob": MACRO_VALUE, "via": "macro_input", "controller": MACRO_CONTROLLER, "midi": MACRO_MIDI, "replaced": old,
+    }
+    async with client_for() as client:
+        result = await client.call_tool("set_midi_controller", {"knob": MACRO_VALUE["path"], "cc": 48, "channel": 1})
+    assert not result.is_error, result.content[0].text
+    content = result.structured_content
+    assert (content["via"], content["midi"], content["replaced"]) == ("macro_input", MACRO_MIDI, old)
+    assert content["controller"] == MACRO_CONTROLLER
+
+
+async def test_removing_a_macro_input_gives_midi_null(client_for, fake):
+    fake.handler = lambda method, params: {
+        "knob": MACRO_VALUE, "via": "macro_input", "controller": MACRO_CONTROLLER, "midi": None, "replaced": MACRO_MIDI,
+    }
+    async with client_for() as client:
+        result = await client.call_tool("set_midi_controller", {"knob": MACRO_VALUE["path"], "cc": None})
+    assert not result.is_error, result.content[0].text
+    assert fake.sent[-1]["params"] == {"knob": MACRO_VALUE["path"], "cc": None}
+    content = result.structured_content
+    assert content["midi"] is None and content["replaced"] == MACRO_MIDI
+
+
+async def test_a_midi_link_gives_no_via_and_no_midi(client_for, fake):
+    replaced = {**MIDI_LINK, "cc": 49}
+    fake.handler = lambda method, params: {"knob": PEAK_TARGET, "controller": MIDI_LINK, "replaced": replaced}
+    async with client_for() as client:
+        result = await client.call_tool("set_midi_controller", {"knob": "k", "cc": 48, "replace": True})
+    assert not result.is_error, result.content[0].text
+    content = result.structured_content
+    assert "via" not in content and "midi" not in content
+    # The replaced MIDI link stays a controller, with its kind and name
+    assert {k: content["replaced"][k] for k in replaced} == replaced
+
+
+async def test_macro_errors_reach_the_model(client_for, fake):
+    fake.script = [
+        FakeError(-32602, "'xy' is not a controller kind.",
+                  {"reason": "unknown_kind", "param": "kind", "kinds": ["lfo", "macro"]}),
+        FakeError(-32602, "The MIDI input of a Macro has no range.", {"reason": "no_range_on_macro_input", "param": "min"}),
+    ]
+    async with client_for() as client:
+        kind = await client.call_tool("add_controller", {"name": "X", "kind": "xy"})
+        ranged = await client.call_tool("set_midi_controller", {"knob": MACRO_VALUE["path"], "cc": 48, "min": 0.2})
+    assert kind.is_error and ranged.is_error
+    assert 'Use kind "lfo" or "macro"' in kind.content[0].text and "Nothing was added." in kind.content[0].text
+    assert "omit min and max" in ranged.content[0].text and "set_controller_targets" in ranged.content[0].text
+
+
+async def test_the_macro_descriptions_state_the_rules():
+    listed, _ = await tools()
+    by_name = {t.name: " ".join(t.description.split()) for t in listed}
+    for words in ("LFO or Macro", '"Value"', "set_param", "automation clip", "MIDI input"):
+        assert words in by_name["add_controller"], words
+    for words in ('"lfo" or "macro"', "midi", "count LFOs and Macros"):
+        assert words in by_name["list_controllers"], words
+    for words in ("macro_input", "own MIDI input", "makes no link", "no min or max", "cc null removes the input"):
+        assert words in by_name["set_midi_controller"], words
+    for name in ("rename_controller", "remove_controller"):
+        assert "LFO or Macro" in by_name[name], name
+    async with Client(bridge.mcp, raise_exceptions=True) as client:
+        add = {t.name: t for t in (await client.list_tools()).tools}["add_controller"].input_schema
+    assert add["required"] == ["name"]
+    assert '"macro"' in add["properties"]["kind"]["description"]
+
+
 RICH_KNOB = {
     **KNOB, "name": "Env attack", "unit": None, "time_ms": 1250, "options": None, "unused": True,
     "description": "Time = 5 s x value^2", "controlled": True, "controller": CONTROLLER,
@@ -1329,7 +1459,7 @@ async def test_the_new_tools_have_the_right_annotations():
 async def test_the_primer_is_there_and_short():
     _, instructions = await tools()
     assert instructions == bridge.INSTRUCTIONS
-    assert len(instructions) < 5000
+    assert len(instructions) < 5300
     for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo", "#<n>",
                  "find_files", "needs_file", "load_file", "file_types", "pattern_editor/", "set_steps",
                  'tracks/"Bass"/effects/"Delay"', 'mixer/"Drums"', "mixer/0", 'mixer/"Drums"/sends/"Reverb"',
@@ -1346,7 +1476,10 @@ async def test_the_primer_is_there_and_short():
                  "A controller link keeps sync, but sync does nothing", "off_beat_syncs",
                  "min and max are the knob values at controller 0 and 1", "option names", "min above max inverts",
                  '{"knob", "min", "max"}', "A second call on a linked knob changes only the range",
-                 "null puts an end back to the knob's limit", "replace resets the range", "link range"):
+                 "null puts an end back to the knob's limit", "replace resets the range", "link range",
+                 'add_controller kind "macro"', 'one knob, "Value" (0 to 1)', "set_controller_targets and link ranges",
+                 'set_midi_controller on "Value"', "own MIDI input (no range)", "the APC, set_param and automation",
+                 "the last write wins", 'A link on "Value" stops all three'):
         assert word in instructions, word
 
 

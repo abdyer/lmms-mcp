@@ -138,6 +138,13 @@ There is one tool for each control socket method:
   puts an end back to the knob's limit, and `replace` resets the range. `list_params`
   shows `link_range`, and each target entry shows `min` and `max`. This needs an LMMS
   with link ranges on the control socket.
+- Macro: `add_controller` with `kind: "macro"` adds a Macro to the Controller Rack. It has
+  one knob, "Value" (0 to 1). Link knobs to it with `set_controller_targets`, each over its
+  own link range. `set_midi_controller` on its "Value" sets the Macro's own MIDI input (for
+  example an APC knob), with no range. The MIDI input, `set_param` and an automation clip
+  can all move "Value", and the last write wins. A link on "Value" stops all three. Rack
+  entries show `kind`, and a Macro shows `midi`. This needs an LMMS with the Macro
+  controller on the control socket.
 - MIDI devices: `list_midi_devices` gives the MIDI inputs and outputs that LMMS knows, by
   their full names, for example `APC Key 25:APC Key 25`. `set_midi_devices` chooses the
   devices of an instrument track or a Pattern Editor row, and `list_tracks` shows them in

@@ -221,6 +221,9 @@ _HINTS = {
     "or null for the limit.",
     "empty_range": "Nothing changed. min and max of a link must differ. To turn the link upside down, "
     "give min above max.",
+    "unknown_kind": 'Nothing was added. Use kind "lfo" or "macro", or omit kind for an LFO.',
+    "no_range_on_macro_input": "Nothing changed. The MIDI input of a Macro has no range: omit min and max. "
+    'To give a target a range, use set_controller_targets with add {"knob", "min", "max"} on the Macro.',
     "unknown_field": 'Nothing changed. An add entry is a knob, or an object with only "knob", "min" and "max".',
     "not_tempo_sync": "Nothing changed. Only a knob with sync in list_params can sync. Use value.",
     "not_a_note_length": "Nothing changed. Use a length in beats that is a fraction n/d (n and d from 1 to 32), "
@@ -318,8 +321,8 @@ def _detail(key: str, value: Any) -> str:
 def _extras(data: dict[str, Any], sep: str = " ") -> str:
     """Show the useful keys of `data` after the message."""
     parts = []
-    for key in ("param", "reason", "index", "field", "type", "kind", "plugin", "file", "valid", "options", "min", "max",
-                "step"):
+    for key in ("param", "reason", "index", "field", "type", "kind", "kinds", "plugin", "file", "valid", "options",
+                "min", "max", "step"):
         if key in data:
             parts.append(f"{key}: {_short(data[key])}")
     if isinstance(data.get("controller"), dict):

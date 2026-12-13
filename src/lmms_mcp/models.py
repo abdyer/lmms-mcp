@@ -55,6 +55,12 @@ class TrackRef(Ref):
 
 class ControllerRef(Ref):
     name: str
+    # "lfo" or "macro". An older LMMS does not give it.
+    kind: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_missing_kind(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _drop_unset(self, handler(self), ("kind",))
 
 
 class ProjectSummary(Result):
@@ -68,7 +74,7 @@ class ProjectSummary(Result):
     transport: Transport
     loop: Loop
     tracks: list[TrackRef]
-    # The LFO controllers of the Controller Rack. An older LMMS does not give them.
+    # The LFO and Macro controllers of the Controller Rack. An older LMMS does not give them.
     controllers: list[ControllerRef] = []
 
     @classmethod
@@ -298,10 +304,10 @@ class LinkRange(Result):
 
 
 class Controller(Result):
-    # "peak", "midi" or "lfo"
+    # "peak", "midi", "lfo" or "macro"
     kind: str
     name: str
-    # Only a Peak Controller effect and an LFO controller of the rack have a handle and a path
+    # Only a Peak Controller effect and a rack controller (LFO or Macro) have a handle and a path
     handle: str | None = None
     path: str | None = None
     # A MIDI link also has "cc", "channel" (0 is all channels) and "inputs". They come
@@ -653,17 +659,35 @@ class ControllerTargets(Result):
         return data
 
 
-class RackController(Ref):
-    """An LFO controller of the Controller Rack."""
+class MacroMidiInput(Result):
+    """The MIDI input of a Macro: a hardware knob (CC) that sets its "Value"."""
 
-    # The place among the rack LFOs, from 0. It can differ from the place in the rack window.
+    cc: int
+    # 0 is all channels
+    channel: int
+    # The input devices; empty is all inputs
+    inputs: list[str]
+
+
+class RackController(Ref):
+    """An LFO or Macro controller of the Controller Rack."""
+
+    # The place among the rack LFOs and Macros, from 0. It can differ from the place in the rack window.
     index: int
     name: str
-    # The current value of each of the six knobs. "Oscillator waveform" and
-    # "Frequency Multiplier" give their option name.
+    # "lfo" or "macro". An older LMMS does not give it (then it is an LFO).
+    kind: str | None = None
+    # The current value of each knob. An LFO has six; "Oscillator waveform" and
+    # "Frequency Multiplier" give their option name. A Macro has only "Value" (0 to 1).
     knobs: dict[str, int | float | str]
-    # The knobs that the LFO controls
+    # The knobs that the controller controls
     targets: list[AutomationTarget]
+    # Only on a Macro: its MIDI input, or None when it has no input
+    midi: MacroMidiInput | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_missing_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _drop_unset(self, handler(self), ("kind", "midi"))
 
 
 class RackControllerList(Result):
@@ -688,12 +712,29 @@ class RackControllerRemoved(Result):
 
 class MidiLink(Result):
     knob: AutomationTarget
-    # None after a remove
+    # None after a remove. On a Macro "Value": the Macro.
     controller: Controller | None
+    # Only on a Macro "Value": "macro_input". The call set the MIDI input of the Macro, not a link.
+    via: str | None = None
+    # Only on a Macro "Value": the new MIDI input of the Macro, or None after a remove
+    midi: MacroMidiInput | None = None
     # The controller that the knob had before, or None. A MIDI link with the same CC and
     # channel only changes the range: replaced is then None. A replaced link also gives
-    # "min" and "max", its old range, as extra keys.
-    replaced: Controller | None
+    # "min" and "max", its old range, as extra keys. On a Macro "Value": the old MIDI input.
+    # (Controller first: a MIDI link also has cc, channel and inputs.)
+    replaced: Controller | MacroMidiInput | None = Field(union_mode="left_to_right")
+
+    @model_serializer(mode="wrap")
+    def _drop_macro_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return _drop_unset(self, handler(self), ("via", "midi"))
+
+
+def _drop_unset(model: BaseModel, data: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    """Drop the keys that LMMS did not give, so that a null that LMMS gave stays."""
+    for key in keys:
+        if key not in model.model_fields_set:
+            data.pop(key, None)
+    return data
 
 
 class Saved(Result):
