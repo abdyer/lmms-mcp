@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 
 from .units import TICKS_PER_BEAT, note_name, to_beats
 
@@ -428,6 +428,37 @@ class RemovedClip(Result):
     @classmethod
     def from_socket(cls, d: dict[str, Any]) -> RemovedClip:
         return cls(removed=Clip.from_socket(d["removed"]))
+
+
+class ClipOverlap(Result):
+    # The key is "copy". The field has another name because BaseModel has a copy method.
+    model_config = ConfigDict(extra="allow", validate_by_name=True, serialize_by_alias=True)
+
+    copy_of: Ref = Field(alias="copy")
+    clip: ClipPlace
+
+    @classmethod
+    def from_socket(cls, d: dict[str, Any]) -> ClipOverlap:
+        return cls(copy_of=Ref.model_validate(d["copy"]), clip=ClipPlace.from_socket(d["clip"]))
+
+
+class ClipsDuplicated(Result):
+    source: Ref
+    # In start order
+    copies: list[Clip]
+    # Clips that a copy overlaps. LMMS lists them and does not remove them.
+    overlaps: list[ClipOverlap]
+
+    @classmethod
+    def from_socket(cls, d: dict[str, Any]) -> ClipsDuplicated:
+        return cls.model_validate(
+            {
+                **d,
+                "source": Ref.model_validate(d["source"]),
+                "copies": [Clip.from_socket(c) for c in d["copies"]],
+                "overlaps": [ClipOverlap.from_socket(o) for o in d["overlaps"]],
+            }
+        )
 
 
 class Tempo(Result):

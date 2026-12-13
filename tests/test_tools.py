@@ -93,6 +93,17 @@ RESULTS: dict[str, Any] = {
     "add_midi_clip": CLIP_ENTRY,
     "edit_clip": {**CLIP_ENTRY, "start": 768, "name": "Fill", "muted": True},
     "remove_clip": {"removed": CLIP_ENTRY},
+    "duplicate_clip": {
+        "source": CLIP,
+        "copies": [
+            {**CLIP_ENTRY, "handle": "g:clip:30", "path": 'tracks/"Bass"/clips/1', "index": 1, "start": 576},
+            {**CLIP_ENTRY, "handle": "g:clip:31", "path": 'tracks/"Bass"/clips/3', "index": 3, "start": 960},
+        ],
+        "overlaps": [{
+            "copy": {"handle": "g:clip:31", "path": 'tracks/"Bass"/clips/3'},
+            "clip": {"handle": "g:clip:9", "path": 'tracks/"Bass"/clips/2', "start": 768, "length": 384},
+        }],
+    },
     "add_pattern_track": {
         **{k: v for k, v in TRACK_ENTRY.items() if k not in ("instrument", "volume", "pan", "mixer_channel")},
         "type": "pattern", "name": "Chorus", "path": 'tracks/"Chorus"', "container": "song", "pattern": 1,
@@ -214,6 +225,12 @@ CALLS = [
         {"clip": "c", "start": 768, "length": 24, "name": "", "muted": True},
     ),
     ("remove_clip", {"clip": "g:clip:2"}, {"clip": "g:clip:2"}),
+    ("duplicate_clip", {"clip": "g:clip:2"}, {"clip": "g:clip:2", "count": 1}),
+    (
+        "duplicate_clip",
+        {"clip": "c", "count": 4, "start": 16.5, "track": 'tracks/"Lead"'},
+        {"clip": "c", "count": 4, "start": 792, "track": 'tracks/"Lead"'},
+    ),
     (
         "add_instrument_track",
         {"plugin": "kicker", "name": "Kick", "container": "pattern_editor"},
@@ -442,6 +459,61 @@ async def test_edit_clip_and_remove_clip_give_beats(client_for, fake):
     assert (edited["start"], edited["length"], edited["name"], edited["muted"]) == (16, 8, "Fill", True)
     removed = (await call(client_for, fake, "remove_clip", {"clip": "c"}))["removed"]
     assert (removed["handle"], removed["kind"], removed["start"], removed["length"]) == ("g:clip:2", "midi", 4, 8)
+
+
+async def test_duplicate_clip_gives_beats_and_the_overlaps(client_for, fake):
+    result = await call(client_for, fake, "duplicate_clip", {"clip": "c", "count": 2})
+    assert result["source"] == CLIP
+    assert [(c["handle"], c["start"], c["length"]) for c in result["copies"]] == [
+        ("g:clip:30", 12, 8), ("g:clip:31", 20, 8),
+    ]
+    (overlap,) = result["overlaps"]
+    assert overlap["copy"]["handle"] == "g:clip:31"
+    assert overlap["clip"] == {"handle": "g:clip:9", "path": 'tracks/"Bass"/clips/2', "start": 16, "length": 8}
+
+
+async def test_duplicate_clip_gives_an_empty_overlap_list(client_for, fake):
+    fake.handler = lambda method, params: {"source": CLIP, "copies": [CLIP_ENTRY], "overlaps": []}
+    async with client_for() as client:
+        result = await client.call_tool("duplicate_clip", {"clip": "c"})
+    assert not result.is_error, result.content[0].text
+    assert result.structured_content["overlaps"] == []
+
+
+@pytest.mark.parametrize("arguments", [{"clip": "c", "count": 0}, {"clip": "c", "count": 257}, {"clip": "c", "start": -1}])
+async def test_duplicate_clip_arguments_are_checked_by_the_schema(client_for, fake, arguments):
+    async with client_for() as client:
+        result = await client.call_tool("duplicate_clip", arguments)
+    assert result.is_error
+    assert fake.sent == []
+
+
+async def test_duplicate_clip_start_off_the_grid_sends_nothing(client_for, fake):
+    async with client_for() as client:
+        result = await client.call_tool("duplicate_clip", {"clip": "c", "start": 0.01})
+    assert result.is_error
+    assert "Param 'start'" in result.content[0].text
+    assert fake.sent == []
+
+
+async def test_a_fixed_clip_error_reaches_the_model(client_for, fake):
+    fake.script = [FakeError(-32012, "A Pattern Editor clip cannot be copied: copy the Pattern clip.",
+                             {"reason": "fixed_clip"})]
+    async with client_for() as client:
+        result = await client.call_tool("duplicate_clip", {"clip": 'pattern_editor/"Kick"/clips/0'})
+    assert result.is_error
+    assert "copy the Pattern clip" in result.content[0].text
+
+
+async def test_the_duplicate_clip_description_states_the_rules():
+    listed, _ = await tools()
+    tool = next(t for t in listed if t.name == "duplicate_clip")
+    description = " ".join(tool.description.split())
+    for words in ("`count` times, end to end", "One undo step", "A Pattern Editor cell cannot be copied",
+                  "copy the Pattern clip", "does not remove them", "stale", "list_clips again"):
+        assert words in description, words
+    assert tool.annotations.destructive_hint is False
+    assert not tool.annotations.idempotent_hint
 
 
 async def test_list_patterns_gives_beats(client_for, fake):
@@ -898,7 +970,8 @@ async def test_the_primer_is_there_and_short():
                  'tracks/"Bass"/effects/"Delay"', 'mixer/"Drums"', "mixer/0", 'mixer/"Drums"/sends/"Reverb"',
                  '"Filter enabled"', '"Arpeggio enabled"', '"Osc 1 wavetable enabled"', '"Send to Reverb"',
                  "unused", "Peak Controller", "set_controller_targets", '"Base value"', '"Modulation amount"',
-                 "ask the user before you remove a mixer channel"):
+                 "ask the user before you remove a mixer channel",
+                 "To repeat a loop, use duplicate_clip, not one add call for each copy"):
         assert word in instructions, word
 
 
