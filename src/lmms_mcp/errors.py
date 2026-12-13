@@ -160,6 +160,11 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
             f"{message} Nothing changed. To change the amount, use set_param on {send}. To make this send "
             f"the only output of the channel, set replace to true.{_extras(data)}"
         )
+    if code == INVALID_PARAMS and reason == "out_of_range" and "min_beats" in data:
+        return (
+            f"{message} Nothing changed. Use a sync length from {data.get('min_beats')} to "
+            f"{data.get('max_beats')} beats, or change the tempo first. (param: sync)"
+        )
     if code in (INVALID_PARAMS, NOT_ALLOWED) and reason in _HINTS:
         return f"{message} {_HINTS[reason]}{_extras(data)}"
     if code in (INVALID_PARAMS, NOT_ALLOWED, NOT_FOUND):
@@ -207,6 +212,9 @@ _HINTS = {
     "conflicting_params": "Nothing changed. Use two calls.",
     "out_of_range": "Nothing changed. Use a value from min to max.",
     "not_whole": "Nothing changed. Use a whole number.",
+    "not_tempo_sync": "Nothing changed. Only a knob with sync in list_params can sync. Use value.",
+    "not_a_note_length": "Nothing changed. Use a length in beats that is a fraction n/d (n and d from 1 to 32), "
+    "for example 0.5, 0.75 or 0.3333.",
     "unknown_option": "Nothing changed. Use an option label or its index.",
     "bad_value": "Nothing changed.",
     "wrong_object": "Use an address of the correct kind.",

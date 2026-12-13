@@ -119,6 +119,12 @@ There is one tool for each control socket method:
   the name), `description`, `unused` (the knob does nothing on that instrument) and
   `controller`. The filter switch is "Filter enabled", and the arpeggio and wavetable
   switches are "Arpeggio enabled" and "Osc 1 wavetable enabled" to "Osc 3 wavetable enabled".
+- Tempo sync: a knob that can sync (for example an LFO speed or a delay time) has `sync` in
+  `list_params`: the length in beats, or null when sync is off. `set_param` with `sync`
+  (in place of `value`) sets a note length, for example 4 (1 bar), 1 (1/4) or 0.75 (3/16);
+  null stops sync. A value also stops sync. The knob stays on the beat when the tempo
+  changes; `sync_off_beat` and the `off_beat_syncs` of `set_tempo` show synced knobs that
+  are not on the beat. This needs an LMMS with tempo sync on the control socket.
 - Ducking: add a Peak Controller effect to the kick track or its mixer channel, then
   link it to the bass "Volume" (or a channel "Volume") with `set_controller_targets`. Use
   a negative "Modulation amount". `set_param` on a linked knob is an error. A link has no

@@ -195,6 +195,8 @@ REASONS = {
                                     {"param": "add", "index": 0, "clips": [{"handle": "g:clip:8", "path": 'tracks/"Auto"/clips/0'}]}),
     (-32602, "unsupported_knob"): ("add[0]: a controller can control only number knobs.", {"param": "add", "index": 0}),
     (-32602, "controller_loop"): ("add[0]: this link makes a loop.", {"param": "add", "index": 0}),
+    (-32602, "not_tempo_sync"): ("This knob cannot sync to the tempo.", {"param": "sync"}),
+    (-32602, "not_a_note_length"): ("The sync length must be a note length.", {"param": "sync"}),
 }
 
 
@@ -331,3 +333,14 @@ def test_midi_device_errors_say_what_to_do():
              "and on \"Input channel\".", {"reason": "no_device_list", "driver": "JACK"})
     assert "set_param" in t and "Receive MIDI-events" in t and "Input channel" in t
     assert "Nothing changed." in t
+
+
+def test_sync_errors_say_what_to_do():
+    t = text(-32602, "At this tempo the sync length must be from 0.125 to 8 beats.",
+             {"reason": "out_of_range", "param": "sync", "min_beats": 0.125, "max_beats": 8})
+    assert "from 0.125 to 8 beats, or change the tempo first" in t
+    assert "from min to max" not in t
+    # A value out of range keeps its own text
+    assert "from min to max" in text(-32602, "Out of range.", {"reason": "out_of_range", "min": 0, "max": 1})
+    assert "list_params" in text(-32602, "This knob cannot sync to the tempo.", {"reason": "not_tempo_sync"})
+    assert "n/d" in text(-32602, "Not a note length.", {"reason": "not_a_note_length"})

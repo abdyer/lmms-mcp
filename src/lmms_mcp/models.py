@@ -253,14 +253,29 @@ class KnobData(Result):
     description: str | None = None
     # The controller that controls the knob; set_param on the knob is then an error
     controller: Controller | None = None
+    # Only a knob that can sync to the tempo has this field. The sync length in beats
+    # (4 = 1 bar, 0.75 = 3/16), or None (null) when sync is off.
+    sync: float | None = None
+    # Only on a synced knob that is not on the beat: "clamped" (the length does not fit the
+    # range at this tempo) or "multiplier" (an LFO multiplier is not x1)
+    sync_off_beat: str | None = None
+    # Only in a set_param result: the sync length in beats that the new value stopped
+    sync_stopped: float | None = None
+    # Only in a set_param result: true if the sync set the LFO multiplier back to x1
+    multiplier_reset: bool | None = None
 
     @model_serializer(mode="wrap")
     def _drop_empty_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data = handler(self)
-        return {k: v for k, v in data.items() if not (v is None and k in _KNOB_DATA_FIELDS)}
+        # null sync means "sync off", so keep it when LMMS gave it
+        keep = {"sync"} & self.model_fields_set
+        return {k: v for k, v in data.items() if not (v is None and k in _KNOB_DATA_FIELDS and k not in keep)}
 
 
-_KNOB_DATA_FIELDS = frozenset(("unit", "time_ms", "options", "unused", "description", "controller"))
+_KNOB_DATA_FIELDS = frozenset((
+    "unit", "time_ms", "options", "unused", "description", "controller",
+    "sync", "sync_off_beat", "sync_stopped", "multiplier_reset",
+))
 
 
 class Controller(Result):
@@ -469,6 +484,16 @@ class ClipsDuplicated(Result):
 
 class Tempo(Result):
     tempo: int
+    # The paths of the synced knobs that are not on the beat after the change. An LMMS
+    # without tempo sync on the socket does not give it.
+    off_beat_syncs: list[str] | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_missing_syncs(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if data.get("off_beat_syncs") is None:
+            data.pop("off_beat_syncs", None)
+        return data
 
 
 class Undone(Result):
