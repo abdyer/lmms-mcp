@@ -31,9 +31,8 @@ Controls a running LMMS (a music program) through its local control socket. \
 The user hears every change live, so make small edits and say what you changed.
 
 Units: positions and lengths are in beats. One beat is one quarter note (in 4/4 a bar \
-is 4 beats; get_project_summary gives beats_per_bar). Steps of 1/48 beat are allowed, \
-for example 0.25 for a sixteenth note or 0.3333 for a triplet eighth note. A value \
-with 4 or more decimals, such as 5.8333, goes to the nearest step. \
+is 4 beats; get_project_summary gives beats_per_bar). A position goes to the nearest \
+1/48 beat, for example 0.25 (a sixteenth note) or 0.3333 (a triplet eighth note). \
 A pitch is a MIDI number or a note name: C4 = 60, F#3, Bb2. Note volume is 0 to 200 \
 (100 is normal) and pan is -100 (left) to 100 (right). There is no MIDI velocity.
 
@@ -45,8 +44,7 @@ then list again. Paths with an index change when objects are added or removed. \
 Pattern Editor rows are pattern_editor/"Kick"; clip n of a row is pattern n; edit \
 its steps with set_steps. \
 When names repeat at one level of a knob path, each one has #<n> after the name, \
-from 0: "Cutoff frequency"#1. \
-Track names can repeat: then use the handle or the index path.
+from 0: "Cutoff frequency"#1.
 
 Effects and mixer: an effect is tracks/"Bass"/effects/"Delay"; a mixer channel is \
 mixer/"Drums", and the master is always mixer/0. A send is the knob \
@@ -56,41 +54,45 @@ Put a track on a channel with set_param on its "Mixer channel" knob and the chan
 path. Some switches have socket names: "Filter enabled", "Arpeggio enabled", \
 "Osc 1 wavetable enabled".
 
-Knobs: unit, time_ms, options and description say what a value means. Do not change a \
-knob with unused: true; it does nothing on that instrument.
+Knobs: do not change a knob with unused: true; it does nothing on that instrument.
 
 Ducking (sidechain): add_effect "Peak Controller" to the kick track or its mixer \
 channel, then set_controller_targets with add: the bass "Volume" or a channel "Volume". \
 The knob follows "Base value" + "Modulation amount" x kick level, where 0 to 1 is its \
-full range (track "Volume" 100 = 0.5). Use a negative "Modulation amount"; "Attack" sets \
+link range (default: full range; track "Volume" 100 = 0.5). Use a negative "Modulation amount"; "Attack" sets \
 how fast the bass comes back. LMMS gives "Base value" while the effect does not measure. \
 set_param on a controlled knob is an error.
 
 Controller Rack: an LFO controller is controllers/"Master LFO" (controllers/<n> when names \
 repeat), and its knobs are controllers/"Master LFO"/knobs/"Oscillator speed". Use \
 list_controllers, add_controller, rename_controller and remove_controller. Link knobs to an \
-LFO with set_controller_targets and the LFO path. "Oscillator speed" is the period in \
+LFO with set_controller_targets. "Oscillator speed" is the period in \
 seconds, not a frequency.
+
+Link range: min and max are the knob values at controller 0 and 1, in the knob's \
+units (option names on a knob with options). min above max inverts the link. Set them \
+with set_controller_targets (add {"knob", "min", "max"}) or set_midi_controller. \
+A second call on a linked knob changes only the range. null puts an end back to the \
+knob's limit. replace resets the range.
 
 Tempo sync: a knob with "sync" in list_params can follow the tempo. The sync length \
 is in beats (4 = 1 bar, 0.75 = 3/16): set it with set_param sync. Custom n/d in LMMS is \
 n/d beats. sync null stops sync, and so does a value. While the song plays, an \
 automation clip on the knob wins over sync. A controller link keeps sync, but sync does \
-nothing until the link is removed. sync_off_beat and off_beat_syncs show synced knobs \
-that are not on the beat.
+nothing until the link is removed. off_beat_syncs and sync_off_beat show synced knobs \
+off the beat.
 
 Automation: an automation clip with knob links but no points loses its links when the \
 project is saved and opened again. Give a linked clip at least one point.
 
 MIDI devices: a track plays from a MIDI keyboard or pad controller when \
-set_midi_devices gives it an input from list_midi_devices. Use the full name. Each list \
+set_midi_devices gives it an input from list_midi_devices. Each list \
 replaces all devices of its direction, so read the track (list_tracks, midi) first. \
 Remove devices with set_midi_devices, not with the "Receive MIDI-events" switch. \
-set_midi_devices tells how to set up a pad. \
 Link a hardware knob (a MIDI CC) to an LMMS knob with set_midi_controller.
 
 Files: to play a sample, call find_files, then add_instrument_track with a plugin \
-whose needs_file is true (it is silent until a file is loaded), then load_file. \
+whose needs_file is true, then load_file. \
 load_file never changes the plugin: the file type must be in its file_types.
 
 To repeat a loop, use duplicate_clip, not one add call for each copy.
@@ -207,6 +209,35 @@ class NoteSpot(BaseModel):
 
     start: Annotated[float, Field(ge=0, description="Beats from the clip start of the note to remove, for example 2.")]
     pitch: Pitch
+
+
+# One end of a link range: a value in the knob's own units, an option index or name, or
+# true or false on a switch. null puts the end back to the knob's limit.
+RangeEnd = bool | int | float | str | None
+
+
+class LinkEntry(BaseModel):
+    # Other fields go to LMMS, which gives the error unknown_field
+    model_config = ConfigDict(extra="allow")
+
+    knob: Annotated[str, Field(description='A number knob handle or path, for example tracks/"Bass"/knobs/"Volume".')]
+    min: Annotated[
+        RangeEnd,
+        # No default in the schema: an omitted end and a null end differ (exclude_unset)
+        Field(
+            default_factory=lambda: None,
+            description="Optional. The knob value at controller 0, in the knob's units (an option name or index "
+            "on a knob with options). null: the knob's min. Omit to keep it (a new link: the knob's min).",
+        ),
+    ]
+    max: Annotated[
+        RangeEnd,
+        Field(
+            default_factory=lambda: None,
+            description="Optional. The knob value at controller 1. null: the knob's max. Omit to keep it "
+            "(a new link: the knob's max). min above max turns the link upside down.",
+        ),
+    ]
 
 
 class PointIn(BaseModel):
@@ -387,7 +418,9 @@ async def list_params(
     path from `groups`. A knob can also give unit, time_ms (the real time at this value),
     options (names for the values), description and controller. Do not change a knob with
     unused: true. A knob that can sync to the tempo gives sync: the length in beats, or null
-    when sync is off. A group description says which switch turns the group on.
+    when sync is off. A controlled knob gives link_range: the knob values at controller 0
+    (min) and 1 (max), with min_option and max_option on a knob with options. A group
+    description says which switch turns the group on.
     """
     return models.ParamList.model_validate(await call_lmms(ctx, "list_params", {"target": target}))
 
@@ -995,7 +1028,8 @@ async def list_effects(ctx: Context[LmmsLink], target: ChainOwnerArg) -> models.
     `enabled` is the switch of the whole chain. Bypass one effect with set_param on its
     "Effect enabled" knob, and turn the chain off with the "Effects enabled" knob of its
     owner. list_params on an effect gives its knobs. A Peak Controller gives the knobs it
-    controls in `targets`. A missing effect (kind "missing") has no knobs.
+    controls in `targets`, each with the range of its link (min and max). A missing effect
+    (kind "missing") has no knobs.
     """
     return models.EffectList.model_validate(await call_lmms(ctx, "list_effects", {"target": target}))
 
@@ -1060,8 +1094,10 @@ async def set_controller_targets(
         ),
     ],
     add: Annotated[
-        list[str] | None,
-        Field(description='Number knob handles or paths to link, for example [\'tracks/"Bass"/knobs/"Volume"\'].'),
+        list[str | LinkEntry] | None,
+        Field(description='Number knobs to link: a handle or a path, for example tracks/"Bass"/knobs/"Volume", '
+              'or {"knob", "min", "max"} to link it over a range. On a knob that is linked to this controller, '
+              "an entry with min or max changes only the range."),
     ] = None,
     remove: Annotated[
         list[str] | None,
@@ -1081,10 +1117,14 @@ async def set_controller_targets(
     knob of the user) controls needs replace: ask the user first, because the old link is
     lost. After an unlink, the knob goes back to its old value. If one entry is wrong,
     nothing changes.
+
+    Range: min and max are the knob values at controller 0 and 1, on the knob's step. min
+    above max inverts the link. ranged counts links that got a new range; replaced gives the
+    old range.
     """
     params: dict[str, Any] = {"controller": controller}
     if add is not None:
-        params["add"] = add
+        params["add"] = [e if isinstance(e, str) else e.model_dump(exclude_unset=True) for e in add]
     if remove is not None:
         params["remove"] = remove
     if replace:
@@ -1105,25 +1145,40 @@ async def set_midi_controller(
     ],
     channel: Annotated[
         int | None,
-        Field(ge=0, le=16, description="Optional. The MIDI channel, 1 to 16. 0 or omitted: all channels."),
-    ] = None,
+        Field(default=None, ge=0, le=16, description="Optional. The MIDI channel, 1 to 16. 0 or omitted: all channels."),
+    ],
     device: Annotated[
         str | None,
-        Field(description="Optional. One input device, by full name from list_midi_devices. Omit to receive "
-              "from all inputs."),
-    ] = None,
+        Field(default=None, description="Optional. One input device, by full name from list_midi_devices. Omit to "
+              "receive from all inputs."),
+    ],
     replace: Annotated[
         bool,
-        Field(description="true takes over a knob that another controller controls, also another MIDI link. "
-              "Ask the user first, unless the user asked for this remap. Default false."),
-    ] = False,
+        Field(default=False, description="true takes over a knob that another controller controls, also another "
+              "MIDI link. Ask the user first, unless the user asked for this remap. Default false."),
+    ],
+    min: Annotated[
+        RangeEnd,
+        Field(default_factory=lambda: _OMITTED,
+              description="Optional. The knob value at hardware 0, in the knob's units (an option name or index on "
+              "a knob with options, true or false on a switch). null: the knob's min. Omit to keep it."),
+    ],
+    max: Annotated[
+        RangeEnd,
+        Field(default_factory=lambda: _OMITTED,
+              description="Optional. The knob value at hardware 127. null: the knob's max. Omit to keep it. "
+              "min above max turns the link upside down."),
+    ],
 ) -> models.MidiLink:
     """Link a knob to a knob or fader of a MIDI controller (a CC), or remove that link. This cannot be undone with undo.
 
     This is "Connect to controller" in LMMS. The knob keeps its value until the hardware
     knob first moves, then it follows the hardware over its full range (list_params gives
-    min and max). The song saves the link. A knob with automation is refused, and so is
-    "Mixer channel". If anything is wrong, nothing changes.
+    min and max), or from min to max of this call. Each end must be on the knob's step; min
+    above max turns the link upside down (on a switch: min true, max false). A second call
+    with the same cc and channel on the knob changes only the range (replaced is null). The
+    song saves the link. A knob with automation is refused, and so is "Mixer channel". If
+    anything is wrong, nothing changes.
 
     APC Key 25 (first model): knobs 1 to 8 send CC 48 to 55 on channel 1.
     """
@@ -1134,6 +1189,10 @@ async def set_midi_controller(
         params["device"] = device
     if replace:
         params["replace"] = True
+    if min is not _OMITTED:
+        params["min"] = min
+    if max is not _OMITTED:
+        params["max"] = max
     return models.MidiLink.model_validate(await call_lmms(ctx, "set_midi_controller", params))
 
 
@@ -1160,8 +1219,9 @@ async def list_controllers(
     `knobs` gives the six knobs by name: "Base value", "Oscillator speed" (the period in
     seconds, not a frequency), "Oscillator amount", "Oscillator phase", "Oscillator
     waveform" and "Frequency Multiplier" (option names). Change a knob with set_param on
-    controllers/"Name"/knobs/"Knob name"; list_params on the LFO gives the ranges. Other
-    kinds of rack controller are not listed.
+    controllers/"Name"/knobs/"Knob name"; list_params on the LFO gives the ranges. Each
+    entry of `targets` gives the range of its link (min and max). Other kinds of rack
+    controller are not listed.
     """
     params = {"controller": controller} if controller is not None else {}
     return models.RackControllerList.model_validate(await call_lmms(ctx, "list_controllers", params))

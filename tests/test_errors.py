@@ -197,6 +197,10 @@ REASONS = {
     (-32602, "controller_loop"): ("add[0]: this link makes a loop.", {"param": "add", "index": 0}),
     (-32602, "not_tempo_sync"): ("This knob cannot sync to the tempo.", {"param": "sync"}),
     (-32602, "not_a_note_length"): ("The sync length must be a note length.", {"param": "sync"}),
+    (-32602, "off_step"): ("The value must be on the step of the knob (0.5).", {"param": "min", "step": 0.5}),
+    (-32602, "empty_range"): ("The range is empty: 'min' and 'max' are the same.", {"param": "max", "min": 3, "max": 3}),
+    (-32602, "unknown_field"): ("add[0]: 'low' is not a field of an entry. The fields are 'knob', 'min' and 'max'.",
+                                {"param": "add", "index": 0, "field": "low"}),
 }
 
 
@@ -344,3 +348,21 @@ def test_sync_errors_say_what_to_do():
     assert "from min to max" in text(-32602, "Out of range.", {"reason": "out_of_range", "min": 0, "max": 1})
     assert "list_params" in text(-32602, "This knob cannot sync to the tempo.", {"reason": "not_tempo_sync"})
     assert "n/d" in text(-32602, "Not a note length.", {"reason": "not_a_note_length"})
+
+
+def test_range_errors_say_what_to_do():
+    # An end of a range out of the knob's limits, on set_midi_controller and in an add entry
+    t = text(-32602, "The value is out of range.", {"reason": "out_of_range", "param": "max", "min": 0, "max": 200})
+    assert "each end of the link range from 0 to 200" in t and "null for the limit" in t
+    t = text(-32602, "add[1].min: The value is out of range.",
+             {"reason": "out_of_range", "param": "add", "index": 1, "field": "min", "min": 0, "max": 1})
+    assert "from 0 to 1" in t and "field: min" in t and "index: 1" in t
+    # A value out of range keeps its own text
+    assert "Use a value from min to max" in text(-32602, "Out of range.", {"reason": "out_of_range", "param": "value"})
+    t = text(-32602, "add[0].max: The value must be on the step of the knob (0.5).",
+             {"reason": "off_step", "param": "add", "index": 0, "field": "max", "step": 0.5})
+    assert "on the knob's step" in t and "step: 0.5" in t and "field: max" in t
+    t = text(-32602, "The range is empty.", {"reason": "empty_range", "param": "max", "min": 3, "max": 3})
+    assert "must differ" in t and "min above max" in t
+    t = text(-32602, "add[0]: 'low' is not a field.", {"reason": "unknown_field", "param": "add", "index": 0, "field": "low"})
+    assert '"knob", "min" and "max"' in t and "field: low" in t
