@@ -77,6 +77,8 @@ Files: to play a sample, call find_files, then add_instrument_track with a plugi
 whose needs_file is true (it is silent until a file is loaded), then load_file. \
 load_file never changes the plugin: the file type must be in its file_types.
 
+To repeat a loop, use duplicate_clip, not one add call for each copy.
+
 Normal order: get_project_summary, then list_tracks, list_clips, get_notes or \
 list_params, then edit. Call list_plugins before add_instrument_track, find_effects \
 before add_effect, and list_params before set_param. One edit call is one undo step. \
@@ -720,6 +722,38 @@ async def remove_clip(ctx: Context[LmmsLink], clip: AnyClipArg) -> models.Remove
     back, but the clips of that track have new handles: call list_clips again.
     """
     return models.RemovedClip.from_socket(await call_lmms(ctx, "remove_clip", {"clip": clip}))
+
+
+@mcp.tool(annotations=EDIT)
+async def duplicate_clip(
+    ctx: Context[LmmsLink],
+    clip: AnyClipArg,
+    count: Annotated[int, Field(ge=1, le=256, description="The number of copies, 1 to 256.")] = 1,
+    start: Annotated[
+        float | None,
+        Field(ge=0, description="Optional start of the first copy in beats. Omit to start at the end of the clip."),
+    ] = None,
+    track: Annotated[
+        str | None,
+        Field(
+            description="Optional track handle or path for the copies. It must take the clip kind "
+            "(MIDI: instrument track, Pattern: pattern track). Default: the track of the clip."
+        ),
+    ] = None,
+) -> models.ClipsDuplicated:
+    """Copies a Song Editor clip `count` times, end to end. One undo step. A Pattern Editor cell cannot be copied: copy the Pattern clip.
+
+    Use it to repeat a loop. Copy n starts at start + n x the clip length. Each copy is a
+    full copy, with its notes or points. `overlaps` lists the clips that a copy overlaps;
+    LMMS does not remove them. After undo or redo the clip handles of that track are
+    stale: call list_clips again.
+    """
+    params: dict[str, Any] = {"clip": clip, "count": count}
+    if start is not None:
+        params["start"] = ticks(start, "start")
+    if track is not None:
+        params["track"] = track
+    return models.ClipsDuplicated.from_socket(await call_lmms(ctx, "duplicate_clip", params))
 
 
 @mcp.tool(annotations=DESTRUCTIVE)
