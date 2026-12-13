@@ -1572,13 +1572,30 @@ async def test_open_project_without_load_errors_gives_an_empty_list(client_for, 
 
 async def test_unsaved_changes_reach_the_model(client_for, fake):
     fake.script = [
-        FakeError(-32012, "The song has unsaved changes.", {"reason": "unsaved_changes", "file": "/music/song.mmpz"}),
+        FakeError(-32012, "The song has unsaved changes.",
+                  {"reason": "unsaved_changes", "modified": True, "recovered": False}),
     ]
     async with client_for() as client:
         result = await client.call_tool("open_project", {"path": "/music/other.mmpz"})
     assert result.is_error
     t = result.content[0].text
     assert "Nothing changed." in t and "save_project" in t and "discard true" in t and "ask the user" in t
+    assert "modified: True" in t
+
+
+async def test_open_project_errors_get_the_open_project_text(client_for, fake):
+    fake.script = [
+        FakeError(-32602, "The file does not exist.", {"reason": "file_not_found", "param": "path"}),
+        FakeError(-32012, "LMMS could not load the file.", {"reason": "load_failed", "file": "/m/a.mmp"}),
+        FakeError(-32602, "The file does not exist.", {"reason": "file_not_found", "param": "path"}),
+    ]
+    async with client_for() as client:
+        missing = await client.call_tool("open_project", {"path": "/m/b.mmp"})
+        failed = await client.call_tool("open_project", {"path": "/m/a.mmp"})
+        sample = await client.call_tool("load_file", {"track": "tracks/0", "path": "/m/kick.wav"})
+    assert "the path of the song file" in missing.content[0].text
+    assert "The current song is still open." in failed.content[0].text
+    assert "find_files" in sample.content[0].text
 
 
 async def test_the_open_project_description_states_the_rules():
@@ -1587,7 +1604,7 @@ async def test_the_open_project_description_states_the_rules():
     assert tool.annotations.destructive_hint is True
     assert not tool.annotations.read_only_hint
     text = " ".join(tool.description.split())
-    for words in ("save_project", "discard true", "never opens a dialog", "stops playback", "cannot be undone",
+    for words in ("save_project", "discard true", "never opens a dialog", "recovered after a crash", "stops playback", "cannot be undone",
                   "all old handles are invalid", "list_tracks again", "load_errors", "missing plugins or samples"):
         assert words in text, words
     schema = tool.input_schema

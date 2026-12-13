@@ -998,8 +998,9 @@ async def open_project(
 ) -> models.Opened:
     """Open a song file, like File > Open. It replaces the current song and never opens a dialog.
 
-    When the current song has unsaved changes, LMMS refuses. Save first with save_project, or
-    ask the user and then give discard true. The open stops playback. It cannot be undone.
+    When the current song has unsaved changes, LMMS refuses. A song that LMMS recovered after a
+    crash also has unsaved changes. Save first with save_project, or ask the user and then give
+    discard true. The open stops playback. It cannot be undone.
 
     After the open, all old handles are invalid: call get_project_summary and list_tracks again.
     load_errors lists the problems of the load, for example missing plugins or samples.

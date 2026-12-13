@@ -82,11 +82,14 @@ class BadConfiguration(BridgeError):
 class LmmsReplyError(BridgeError):
     """LMMS answered a request with an error object."""
 
-    def __init__(self, code: int, message: str, data: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, code: int, message: str, data: dict[str, Any] | None = None, method: str | None = None
+    ) -> None:
         self.code = code
         self.message = message
         self.data = data or {}
-        super().__init__(describe(code, message, self.data))
+        self.method = method
+        super().__init__(describe(code, message, self.data, method))
 
     @property
     def reason(self) -> str | None:
@@ -94,8 +97,12 @@ class LmmsReplyError(BridgeError):
         return reason if isinstance(reason, str) else None
 
 
-def describe(code: int, message: str, data: dict[str, Any]) -> str:
-    """Make the text for an error reply from LMMS. The socket's message is always in it."""
+def describe(code: int, message: str, data: dict[str, Any], method: str | None = None) -> str:
+    """Make the text for an error reply from LMMS. The socket's message is always in it.
+
+    `method` is the socket method of the request. Some reasons need a different next step
+    for each method.
+    """
     reason = data.get("reason")
 
     if code == BUSY:
@@ -170,6 +177,8 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
             f"{message} Nothing changed. Give each end of the link range from {data.get('min')} to "
             f"{data.get('max')} (the knob's limits), or null for the limit.{_extras(data)}"
         )
+    if code in (INVALID_PARAMS, NOT_ALLOWED) and (method, reason) in _METHOD_HINTS:
+        return f"{message} {_METHOD_HINTS[method, reason]}{_extras(data)}"
     if code in (INVALID_PARAMS, NOT_ALLOWED) and reason in _HINTS:
         return f"{message} {_HINTS[reason]}{_extras(data)}"
     if code in (INVALID_PARAMS, NOT_ALLOWED, NOT_FOUND):
@@ -251,8 +260,13 @@ _HINTS = {
     "symlink": "Nothing changed. Give the path of the real file.",
     "write_failed": "The file may not be saved. Ask the user to check the folder and the disk.",
     "no_file": "Ask the user where to save, then give an absolute path.",
-    "unsaved_changes": "Nothing changed. Save the song first with save_project, or ask the user, then give "
-    "discard true to lose the changes.",
+    "unsaved_changes": "Nothing changed. Save the song first with save_project. Or ask the user, then give "
+    "discard true: the changes are lost.",
+    "not_readable": "Nothing changed. Ask the user to check the permissions of the file.",
+    "not_a_project": "Nothing changed. The file is damaged, or it is not an LMMS file. Use another file.",
+    "not_a_song": "Nothing changed. The file is an LMMS file of another type, for example a preset. "
+    "Use a song file (.mmp or .mmpz).",
+    "local_plugins": "Nothing changed. Do not try this file again. Tell the user that LMMS refuses it.",
     "plugin_load_failed": "No track was added. Try another plugin.",
     "no_file_support": "Nothing changed. Use a track whose plugin has file_types in list_plugins, "
     "or add one with add_instrument_track.",
@@ -281,6 +295,14 @@ _HINTS = {
     "unknown_midi_device": "Nothing changed. Use a full name from list_midi_devices, with the same case.",
     "controller_loop": "Nothing changed. Link a knob that is not on this controller, and not on a controller "
     "that controls this one.",
+}
+
+
+# A next step for a reason in one method, where the _HINTS text is wrong for that method
+_METHOD_HINTS = {
+    ("open_project", "file_not_found"): "Nothing changed. Ask the user for the path of the song file.",
+    ("open_project", "load_failed"): "The current song is still open. Ask the user to open the file with "
+    "File > Open in LMMS to see the problem.",
 }
 
 
@@ -324,7 +346,7 @@ def _extras(data: dict[str, Any], sep: str = " ") -> str:
     """Show the useful keys of `data` after the message."""
     parts = []
     for key in ("param", "reason", "index", "field", "type", "kind", "kinds", "plugin", "file", "valid", "options",
-                "min", "max", "step"):
+                "min", "max", "step", "modified", "recovered"):
         if key in data:
             parts.append(f"{key}: {_short(data[key])}")
     if isinstance(data.get("controller"), dict):

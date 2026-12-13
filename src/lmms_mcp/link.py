@@ -184,6 +184,7 @@ class LmmsLink:
                 int(error.get("code", 0)),
                 str(error.get("message", "")),
                 data if isinstance(data, dict) else None,
+                method,
             )
             if exc.code == INVALID_TOKEN or method == "hello":
                 # LMMS closes the connection after a refused hello
