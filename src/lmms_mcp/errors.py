@@ -111,7 +111,7 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
     if code == NOT_FOUND and reason == "wrong_kind":
         return (
             f"{message} Use a handle of the kind that this argument takes "
-            f"(a track, clip, knob, effect or mixer channel).{_extras(data)}"
+            f"(a track, clip, knob, effect, mixer channel or rack controller).{_extras(data)}"
         )
     if code == NOT_FOUND and reason == "not_found":
         handle = _detail("handle", data.get("handle"))
@@ -152,6 +152,8 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
             f"{message} Nothing changed. Use a name from find_effects; a LADSPA effect takes only "
             f"ladspa:<file>/<label>. Close names: {_names(data.get('matches'))}"
         )
+    if code == INVALID_PARAMS and reason == "unknown_knob":
+        return f"{message} Nothing was added. Use one of these knob names: {_names(data.get('names'))}"
     if code == INVALID_PARAMS and reason == "send_exists":
         send = data.get("send", "its path")
         return (
@@ -214,8 +216,8 @@ _HINTS = {
     "fixed_clip": "Nothing changed. The Pattern Editor has one clip for each pattern on each row.",
     "bad_step": "Nothing changed. Call list_patterns to see the step count.",
     "bad_point": "Nothing changed. Call get_automation to see the range and the points.",
-    "target_not_found": "Nothing changed. Call get_automation (for a clip) or list_effects (for a Peak "
-    "Controller) to see the linked knobs (targets).",
+    "target_not_found": "Nothing changed. Call get_automation (for a clip), list_effects (for a Peak "
+    "Controller) or list_controllers (for a rack LFO) to see the linked knobs (targets).",
     "range_mismatch": "Nothing changed. One clip controls only knobs with the same range and scale: "
     "use another automation clip for this knob.",
     "unknown_plugin": "Call list_plugins and use a name from it.",
@@ -243,9 +245,10 @@ _HINTS = {
     "send_loop": "Nothing changed. Send to a channel that does not send back, for example the master mixer/0.",
     "send_not_found": "Nothing changed. Call list_mixer_channels to see the sends of each channel.",
     "controlled": "Nothing changed. To unlink the knob, use set_controller_targets with remove for a Peak "
-    "Controller, or set_midi_controller with cc null for a MIDI link.",
+    "Controller or a rack LFO, or set_midi_controller with cc null for a MIDI link.",
     "not_midi_controlled": "Nothing changed. Call list_params: \"controller\" says what controls the knob.",
-    "not_a_controller": "Nothing changed. Use a Peak Controller effect from list_effects.",
+    "not_a_controller": "Nothing changed. Use a Peak Controller effect from list_effects or an LFO from "
+    "list_controllers.",
     "already_controlled": "Nothing changed. Ask the user before you set replace to true: the old link is lost "
     "and cannot come back with undo.",
     "already_automated": "Nothing changed.",
@@ -253,8 +256,8 @@ _HINTS = {
     "no controller links \"Mixer channel\".",
     "no_device_list": "Nothing changed.",
     "unknown_midi_device": "Nothing changed. Use a full name from list_midi_devices, with the same case.",
-    "controller_loop": "Nothing changed. Link a knob that is not on this effect, and not on an effect that "
-    "controls this one.",
+    "controller_loop": "Nothing changed. Link a knob that is not on this controller, and not on a controller "
+    "that controls this one.",
 }
 
 
