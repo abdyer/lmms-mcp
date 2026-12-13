@@ -72,6 +72,13 @@ list_controllers, add_controller, rename_controller and remove_controller. Link 
 LFO with set_controller_targets and the LFO path. "Oscillator speed" is the period in \
 seconds, not a frequency.
 
+Tempo sync: a knob with "sync" in list_params can follow the tempo. The sync length \
+is in beats (4 = 1 bar, 0.75 = 3/16): set it with set_param sync. Custom n/d in LMMS is \
+n/d beats. sync null stops sync, and so does a value. While the song plays, an \
+automation clip on the knob wins over sync. A controller link keeps sync, but sync does \
+nothing until the link is removed. sync_off_beat and off_beat_syncs show synced knobs \
+that are not on the beat.
+
 Automation: an automation clip with knob links but no points loses its links when the \
 project is saved and opened again. Give a linked clip at least one point.
 
@@ -379,7 +386,8 @@ async def list_params(
     Start with a track, an effect or a mixer channel. For a large plugin, then list one group
     path from `groups`. A knob can also give unit, time_ms (the real time at this value),
     options (names for the values), description and controller. Do not change a knob with
-    unused: true. A group description says which switch turns the group on.
+    unused: true. A knob that can sync to the tempo gives sync: the length in beats, or null
+    when sync is off. A group description says which switch turns the group on.
     """
     return models.ParamList.model_validate(await call_lmms(ctx, "list_params", {"target": target}))
 
@@ -804,6 +812,10 @@ async def set_notes(
     return models.NotesChanged.from_socket(await call_lmms(ctx, "set_notes", params))
 
 
+# A default that is not null: set_param sends sync only when the model gives it, also as null
+_OMITTED: Any = object()
+
+
 @mcp.tool(annotations=IDEMPOTENT_EDIT)
 async def set_param(
     ctx: Context[LmmsLink],
@@ -811,22 +823,39 @@ async def set_param(
         str, Field(description='A knob handle or path from list_params, for example tracks/"Bass"/knobs/"Volume".')
     ],
     value: Annotated[
-        bool | int | float | str,
+        bool | int | float | str | None,
         Field(
+            default=None,
             description="A number from min to max, true or false for a bool, an option index or option name "
-            'from options, or for "Mixer channel" a mixer channel path or handle such as mixer/"Drums".'
+            'from options, or for "Mixer channel" a mixer channel path or handle such as mixer/"Drums". '
+            "Give value or sync, not both."
+        ),
+    ],
+    sync: Annotated[
+        float | None,
+        Field(
+            default_factory=lambda: _OMITTED,
+            description="Only for a knob with sync in list_params: the sync length in beats, for example 4 (1 bar), "
+            "1 (1/4), 0.75 (3/16) or 0.3333 (1/3 beat). null stops sync and keeps the value.",
         ),
     ],
 ) -> models.Knob:
-    """Set one knob to a value in its own units (see min, max and options from list_params). One undo step.
+    """Set one knob to a value in its own units (see min, max and options from list_params), or set its tempo sync. One undo step.
 
     A value out of range is an error; it is not clamped. A knob with options takes an
     option name or its number. "Mixer channel" takes a number or a mixer channel path.
     A knob that a controller controls gives an error: change the controller instead.
     Do not change an unused knob.
     "Solo" of a mixer channel gives changed_channels: the other channels whose mute changed.
+    A value on a synced knob stops sync: sync_stopped gives the old length.
+    A sync on an LFO speed sets its multiplier to x1: multiplier_reset is then true.
     """
-    return models.Knob.model_validate(await call_lmms(ctx, "set_param", {"knob": knob, "value": value}))
+    params: dict[str, Any] = {"knob": knob}
+    if value is not None:
+        params["value"] = value
+    if sync is not _OMITTED:
+        params["sync"] = sync
+    return models.Knob.model_validate(await call_lmms(ctx, "set_param", params))
 
 
 @mcp.tool(annotations=IDEMPOTENT_EDIT)
@@ -834,7 +863,11 @@ async def set_tempo(
     ctx: Context[LmmsLink],
     bpm: Annotated[int, Field(description="Beats per minute, a whole number from 10 to 999, for example 120.")],
 ) -> models.Tempo:
-    """Set the song tempo. One undo step."""
+    """Set the song tempo. One undo step.
+
+    Synced knobs follow the tempo. off_beat_syncs gives the paths of the synced knobs that are
+    not on the beat after the change (see sync_off_beat in list_params).
+    """
     return models.Tempo.model_validate(await call_lmms(ctx, "set_tempo", {"bpm": bpm}))
 
 

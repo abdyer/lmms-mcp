@@ -157,7 +157,7 @@ RESULTS: dict[str, Any] = {
         "linked": 1, "unlinked": 0,
     },
     "set_param": {**KNOB, "value": 50, "display": "50%"},
-    "set_tempo": {"tempo": 128},
+    "set_tempo": {"tempo": 128, "off_beat_syncs": []},
     "transport": TRANSPORT,
     "set_loop": LOOP,
     "undo": {},
@@ -311,6 +311,12 @@ CALLS = [
     ("set_param", {"knob": "k", "value": 3}, {"knob": "k", "value": 3}),
     ("set_param", {"knob": "k", "value": True}, {"knob": "k", "value": True}),
     ("set_param", {"knob": "k", "value": "Sine"}, {"knob": "k", "value": "Sine"}),
+    ("set_param", {"knob": "k", "sync": 0.75}, {"knob": "k", "sync": 0.75}),
+    ("set_param", {"knob": "k", "sync": 4}, {"knob": "k", "sync": 4}),
+    ("set_param", {"knob": "k", "sync": None}, {"knob": "k", "sync": None}),
+    # Neither and both go to LMMS, which gives no_params and conflicting_params
+    ("set_param", {"knob": "k"}, {"knob": "k"}),
+    ("set_param", {"knob": "k", "value": 1, "sync": 1}, {"knob": "k", "value": 1, "sync": 1}),
     ("set_tempo", {"bpm": 128}, {"bpm": 128}),
     ("transport", {"action": "pause"}, {"action": "pause"}),
     ("transport", {"action": "seek", "position": 16}, {"action": "seek", "position": 768}),
@@ -711,6 +717,107 @@ async def test_a_solo_gives_the_changed_channels(client_for, fake):
     assert result.structured_content["changed_channels"] == changed
 
 
+SPEED = {
+    **KNOB, "handle": "g:knob:61", "path": 'controllers/"Master LFO"/knobs/"Oscillator speed"',
+    "name": "Oscillator speed", "min": 0.001, "max": 20, "value": 1.5, "display": "1.5 s", "unit": "s",
+}
+
+
+async def test_list_params_gives_the_sync_of_each_knob_that_can_sync(client_for, fake):
+    synced = {**SPEED, "sync": 0.75}
+    off = {**SPEED, "name": "Off", "sync": None}
+    clamped = {**SPEED, "name": "Clamped", "sync": 32, "sync_off_beat": "clamped"}
+    fake.handler = lambda method, params: {"target": LFO_REF, "knobs": [synced, off, clamped, KNOB], "groups": []}
+    async with client_for() as client:
+        result = await client.call_tool("list_params", {"target": 'controllers/"Master LFO"'})
+    assert not result.is_error, result.content[0].text
+    synced, off, clamped, volume = result.structured_content["knobs"]
+    assert synced["sync"] == 0.75 and "sync_off_beat" not in synced
+    # null is "sync off": it stays, so the model can tell it from a knob that cannot sync
+    assert "sync" in off and off["sync"] is None
+    assert clamped["sync_off_beat"] == "clamped"
+    for name in ("sync", "sync_off_beat", "sync_stopped", "multiplier_reset"):
+        assert name not in volume, name
+
+
+async def test_set_param_sync_gives_the_multiplier_reset(client_for, fake):
+    fake.handler = lambda method, params: {**SPEED, "sync": params["sync"], "multiplier_reset": True}
+    async with client_for() as client:
+        result = await client.call_tool("set_param", {"knob": SPEED["path"], "sync": 0.3333})
+    assert not result.is_error, result.content[0].text
+    assert fake.sent[-1]["params"] == {"knob": SPEED["path"], "sync": 0.3333}
+    assert (result.structured_content["sync"], result.structured_content["multiplier_reset"]) == (0.3333, True)
+
+
+async def test_a_value_on_a_synced_knob_gives_sync_stopped(client_for, fake):
+    fake.handler = lambda method, params: {**SPEED, "value": 2, "sync": None, "sync_stopped": 4}
+    async with client_for() as client:
+        result = await client.call_tool("set_param", {"knob": SPEED["path"], "value": 2})
+    assert not result.is_error, result.content[0].text
+    assert fake.sent[-1]["params"] == {"knob": SPEED["path"], "value": 2}
+    assert (result.structured_content["sync"], result.structured_content["sync_stopped"]) == (None, 4)
+
+
+async def tempo_result(client_for, fake, reply: dict[str, Any]) -> Any:
+    fake.handler = lambda method, params: reply
+    async with client_for() as client:
+        result = await client.call_tool("set_tempo", {"bpm": reply["tempo"]})
+    assert not result.is_error, result.content[0].text
+    return result.structured_content
+
+
+async def test_set_tempo_gives_the_synced_knobs_off_the_beat(client_for, fake):
+    off_beat = ['controllers/"Master LFO"/knobs/"Oscillator speed"']
+    assert await tempo_result(client_for, fake, {"tempo": 60, "off_beat_syncs": off_beat}) == {
+        "tempo": 60, "off_beat_syncs": off_beat,
+    }
+    assert await tempo_result(client_for, fake, {"tempo": 61, "off_beat_syncs": []}) == {"tempo": 61, "off_beat_syncs": []}
+
+
+async def test_set_tempo_from_an_lmms_without_sync_gives_no_off_beat_syncs(client_for, fake):
+    assert await tempo_result(client_for, fake, {"tempo": 90}) == {"tempo": 90}
+
+
+async def test_a_sync_error_reaches_the_model(client_for, fake):
+    def handler(method, params):
+        raise FakeError(-32602, "At this tempo the sync length must be from 0.125 to 8 beats.",
+                        {"reason": "out_of_range", "param": "sync", "min_beats": 0.125, "max_beats": 8})
+
+    fake.handler = handler
+    async with client_for() as client:
+        result = await client.call_tool("set_param", {"knob": SPEED["path"], "sync": 16})
+    assert result.is_error
+    assert "from 0.125 to 8 beats" in result.content[0].text
+    assert "change the tempo first" in result.content[0].text
+
+
+async def test_the_set_param_schema_takes_sync_as_beats_or_null():
+    async with Client(bridge.mcp, raise_exceptions=True) as client:
+        listed = {t.name: t for t in (await client.list_tools()).tools}
+    schema = listed["set_param"].input_schema
+    assert schema["required"] == ["knob"]
+    sync = schema["properties"]["sync"]
+    assert {"type": "number"} in sync["anyOf"] and {"type": "null"} in sync["anyOf"]
+    # No default: an omitted sync and a null sync differ
+    assert "default" not in sync
+    for words in ("beats", "null stops sync"):
+        assert words in sync["description"], words
+    assert "not both" in schema["properties"]["value"]["description"]
+    knob = listed["list_params"].output_schema["$defs"]["Knob"]["properties"]
+    for name in ("sync", "sync_off_beat", "sync_stopped", "multiplier_reset"):
+        assert name in knob, name
+    assert "off_beat_syncs" in listed["set_tempo"].output_schema["properties"]
+
+
+async def test_the_sync_descriptions_state_the_rules():
+    listed, _ = await tools()
+    by_name = {t.name: t.description for t in listed}
+    for words in ("tempo sync", "stops sync", "sync_stopped", "multiplier", "multiplier_reset"):
+        assert words in by_name["set_param"], words
+    assert "off_beat_syncs" in by_name["set_tempo"]
+    assert "sync" in by_name["list_params"]
+
+
 async def test_mixer_arguments_are_checked_by_the_schema(client_for, fake):
     async with client_for() as client:
         moved = await client.call_tool("move_mixer_channel", {"channel": "mixer/1", "position": 0})
@@ -1075,7 +1182,7 @@ async def test_the_new_tools_have_the_right_annotations():
 async def test_the_primer_is_there_and_short():
     _, instructions = await tools()
     assert instructions == bridge.INSTRUCTIONS
-    assert len(instructions) < 4500
+    assert len(instructions) < 5000
     for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo", "#<n>",
                  "find_files", "needs_file", "load_file", "file_types", "pattern_editor/", "set_steps",
                  'tracks/"Bass"/effects/"Delay"', 'mixer/"Drums"', "mixer/0", 'mixer/"Drums"/sends/"Reverb"',
@@ -1086,7 +1193,10 @@ async def test_the_primer_is_there_and_short():
                  'controllers/"Master LFO"', 'controllers/"Master LFO"/knobs/"Oscillator speed"', "controllers/<n>",
                  "list_controllers", "add_controller", "rename_controller", "remove_controller",
                  "rack controller tools cannot be undone", "ask the user before you remove a mixer channel or a rack controller",
-                 "no points loses its links when the project is saved and opened again"):
+                 "no points loses its links when the project is saved and opened again",
+                 "The sync length is in beats", "Custom n/d in LMMS is n/d beats", "sync null stops sync",
+                 "so does a value", "automation clip on the knob wins over sync",
+                 "A controller link keeps sync, but sync does nothing", "off_beat_syncs"):
         assert word in instructions, word
 
 
