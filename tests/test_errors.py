@@ -230,9 +230,15 @@ def test_controller_errors_name_the_controller_and_what_to_do():
     t = text(-32602, "add[0]: an automation clip controls this knob.",
              {"reason": "already_automated", "index": 0, "clips": [{"handle": "g:clip:8", "path": 'tracks/"Auto"/clips/0'}]})
     assert 'Clips: tracks/"Auto"/clips/0' in t
-    assert "list_effects" in text(-32602, "add[0]: Bad.", {"reason": "not_a_controller"})
+    t = text(-32602, "add[0]: Bad.", {"reason": "not_a_controller"})
+    assert "list_effects" in t and "list_controllers" in t
     assert "number knob" in text(-32602, "add[0]: Bad.", {"reason": "unsupported_knob"})
     assert "Nothing changed." in text(-32602, "add[0]: loop.", {"reason": "controller_loop"})
+    assert "rack LFO" in text(-32602, "Controlled.", {"reason": "controlled"})
+    t = text(-32602, "'Speed' is not a knob of an LFO controller.",
+             {"reason": "unknown_knob", "param": "knobs", "knob": "Speed", "names": ["Base value", "Oscillator speed"]})
+    assert t.startswith("'Speed' is not a knob of an LFO controller. Nothing was added.")
+    assert "Base value, Oscillator speed" in t
     t = text(-32602, "remove[0]: this knob is not linked to the controller.", {"reason": "target_not_found"})
     assert "get_automation" in t and "list_effects" in t
 

@@ -37,7 +37,7 @@ with 4 or more decimals, such as 5.8333, goes to the nearest step. \
 A pitch is a MIDI number or a note name: C4 = 60, F#3, Bb2. Note volume is 0 to 200 \
 (100 is normal) and pan is -100 (left) to 100 (right). There is no MIDI velocity.
 
-Objects: tracks, clips, effects, mixer channels and knobs have a handle (for example \
+Objects: tracks, clips, effects, mixer channels, rack controllers and knobs have a handle (for example \
 "a91f:track:12") and a path (for example tracks/"Bass", tracks/0/clips/2, \
 tracks/"Bass"/knobs/"Volume"). Every tool that takes an object accepts either. A handle is \
 valid until the project is replaced (New or Open) or the object is deleted or undone; \
@@ -66,6 +66,15 @@ full range (track "Volume" 100 = 0.5). Use a negative "Modulation amount"; "Atta
 how fast the bass comes back. LMMS gives "Base value" while the effect does not measure. \
 set_param on a controlled knob is an error.
 
+Controller Rack: an LFO controller is controllers/"Master LFO" (controllers/<n> when names \
+repeat), and its knobs are controllers/"Master LFO"/knobs/"Oscillator speed". Use \
+list_controllers, add_controller, rename_controller and remove_controller. Link knobs to an \
+LFO with set_controller_targets and the LFO path. "Oscillator speed" is the period in \
+seconds, not a frequency.
+
+Automation: an automation clip with knob links but no points loses its links when the \
+project is saved and opened again. Give a linked clip at least one point.
+
 MIDI devices: a track plays from a MIDI keyboard or pad controller when \
 set_midi_devices gives it an input from list_midi_devices. Use the full name. Each list \
 replaces all devices of its direction, so read the track (list_tracks, midi) first. \
@@ -84,8 +93,9 @@ list_params, then edit. Call list_plugins before add_instrument_track, find_effe
 before add_effect, and list_params before set_param. One edit call is one undo step. \
 undo acts on the shared LMMS undo history, which also holds the user's own edits. \
 The add_*_track tools, remove_track, the mixer channel and send tools, \
-set_automation_targets, set_controller_targets, set_midi_controller and set_loop cannot be undone; ask the \
-user before you remove a track, and ask the user before you remove a mixer channel.
+set_automation_targets, set_controller_targets, set_midi_controller, set_loop and the rack \
+controller tools cannot be undone; ask the user before you remove a track, and ask the \
+user before you remove a mixer channel or a rack controller.
 """
 
 
@@ -268,7 +278,7 @@ def steps_to_socket(steps: list[int | StepIn]) -> list[int | dict[str, int]]:
 
 @mcp.tool(annotations=READ)
 async def get_project_summary(ctx: Context[LmmsLink]) -> models.ProjectSummary:
-    """Get the project: file, tempo, time signature, beats per bar, length, transport, loop and tracks.
+    """Get the project: file, tempo, time signature, beats per bar, length, transport, loop, tracks and rack LFOs.
 
     Call this first. Positions and lengths are in beats (one beat = one quarter note).
     """
@@ -614,7 +624,10 @@ async def set_automation(
     clip: AutomationClipArg,
     replace: Annotated[
         list[PointIn] | None,
-        Field(description="All the points of the clip; every other point goes. [] clears the clip."),
+        Field(
+            description="All the points of the clip; every other point goes. [] clears the clip, and then "
+            "the clip loses its knob links on save and load."
+        ),
     ] = None,
     add: Annotated[
         list[PointIn] | None,
@@ -1008,7 +1021,10 @@ async def set_controller_targets(
     ctx: Context[LmmsLink],
     controller: Annotated[
         str,
-        Field(description='A Peak Controller effect handle or path, for example mixer/"Kick"/effects/"Peak Controller".'),
+        Field(
+            description='A Peak Controller effect or a rack LFO controller: a handle or a path, for example '
+            'mixer/"Kick"/effects/"Peak Controller" or controllers/"Master LFO".'
+        ),
     ],
     add: Annotated[
         list[str] | None,
@@ -1016,20 +1032,22 @@ async def set_controller_targets(
     ] = None,
     remove: Annotated[
         list[str] | None,
-        Field(description="Knob handles or paths to unlink, as list_effects gives them in targets."),
+        Field(description="Knob handles or paths to unlink, as list_effects or list_controllers gives them in targets."),
     ] = None,
     replace: Annotated[
         bool,
         Field(description="true takes over a knob that another controller controls. Ask the user first. Default false."),
     ] = False,
 ) -> models.ControllerTargets:
-    """Link knobs to a Peak Controller effect, or unlink them. This cannot be undone with undo.
+    """Link knobs to a Peak Controller effect or a rack LFO, or unlink them. This cannot be undone with undo.
 
-    Give at least one of add and remove. Removes happen before adds. Only number knobs; not a
-    knob of the same effect, and not a knob with automation. A knob that another controller
-    (for example a MIDI knob of the user) controls needs replace: ask the user first, because
-    the old link is lost. After an unlink, the knob goes back to its old value. If one entry is
-    wrong, nothing changes.
+    Give at least one of add and remove. Removes happen before adds. Only number knobs; the
+    "Oscillator waveform" and "Frequency Multiplier" knobs of an LFO are whole-number knobs
+    here, so they can be targets. Not a knob of the same controller, not a link that makes a
+    loop, and not a knob with automation. A knob that another controller (for example a MIDI
+    knob of the user) controls needs replace: ask the user first, because the old link is
+    lost. After an unlink, the knob goes back to its old value. If one entry is wrong,
+    nothing changes.
     """
     params: dict[str, Any] = {"controller": controller}
     if add is not None:
@@ -1084,6 +1102,91 @@ async def set_midi_controller(
     if replace:
         params["replace"] = True
     return models.MidiLink.model_validate(await call_lmms(ctx, "set_midi_controller", params))
+
+
+# ---------------------------------------------------------------------------
+# Controller Rack
+# ---------------------------------------------------------------------------
+
+RackControllerArg = Annotated[
+    str,
+    Field(description='An LFO controller handle or path, for example controllers/"Master LFO" or controllers/0.'),
+]
+
+
+@mcp.tool(annotations=READ)
+async def list_controllers(
+    ctx: Context[LmmsLink],
+    controller: Annotated[
+        str | None,
+        Field(description='Optional LFO controller handle or path, for example controllers/"Master LFO". Omit for all.'),
+    ] = None,
+) -> models.RackControllerList:
+    """List the LFO controllers of the Controller Rack, with their knob values and the knobs they control.
+
+    `knobs` gives the six knobs by name: "Base value", "Oscillator speed" (the period in
+    seconds, not a frequency), "Oscillator amount", "Oscillator phase", "Oscillator
+    waveform" and "Frequency Multiplier" (option names). Change a knob with set_param on
+    controllers/"Name"/knobs/"Knob name"; list_params on the LFO gives the ranges. Other
+    kinds of rack controller are not listed.
+    """
+    params = {"controller": controller} if controller is not None else {}
+    return models.RackControllerList.model_validate(await call_lmms(ctx, "list_controllers", params))
+
+
+@mcp.tool(annotations=EDIT)
+async def add_controller(
+    ctx: Context[LmmsLink],
+    name: Annotated[
+        str,
+        Field(description='The LFO name, for example "Master LFO". It must contain a character that is not a space.'),
+    ],
+    knobs: Annotated[
+        dict[str, bool | int | float | str] | None,
+        Field(
+            description='Optional start values by knob name, with the set_param rules, for example '
+            '{"Oscillator speed": 8, "Oscillator waveform": "Triangle"}. Default: the LMMS values.'
+        ),
+    ] = None,
+) -> models.RackController:
+    """Add an LFO controller at the end of the Controller Rack. This cannot be undone with undo.
+
+    The knobs get their values before the LFO starts, so it never runs with the defaults.
+    If one value is wrong, nothing is added. Another controller can have the same name:
+    then use the handle or controllers/<n>. Then link knobs with set_controller_targets.
+    """
+    params: dict[str, Any] = {"name": name}
+    if knobs is not None:
+        params["knobs"] = knobs
+    return models.RackController.model_validate(await call_lmms(ctx, "add_controller", params))
+
+
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def rename_controller(
+    ctx: Context[LmmsLink],
+    controller: RackControllerArg,
+    name: Annotated[str, Field(description="The new name. It must contain a character that is not a space.")],
+) -> models.RenamedRackController:
+    """Rename an LFO controller of the Controller Rack. This cannot be undone with undo; the result gives old_name.
+
+    The handle stays the same; the name path changes.
+    """
+    return models.RenamedRackController.model_validate(
+        await call_lmms(ctx, "rename_controller", {"controller": controller, "name": name})
+    )
+
+
+@mcp.tool(annotations=DESTRUCTIVE)
+async def remove_controller(ctx: Context[LmmsLink], controller: RackControllerArg) -> models.RackControllerRemoved:
+    """Remove an LFO controller from the Controller Rack. Ask the user to confirm first: this cannot be undone; the links are cut.
+
+    Each knob that it controlled goes back to its own value; `targets` lists them, so you
+    can link them again. automation_to_check lists the automation clips of its knobs: they
+    keep their points but control nothing now. Later index paths move down by one.
+    """
+    return models.RackControllerRemoved.model_validate(
+        await call_lmms(ctx, "remove_controller", {"controller": controller})
+    )
 
 
 # ---------------------------------------------------------------------------

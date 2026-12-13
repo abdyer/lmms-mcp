@@ -53,6 +53,10 @@ class TrackRef(Ref):
     name: str
 
 
+class ControllerRef(Ref):
+    name: str
+
+
 class ProjectSummary(Result):
     gen: str
     file: str | None
@@ -64,6 +68,8 @@ class ProjectSummary(Result):
     transport: Transport
     loop: Loop
     tracks: list[TrackRef]
+    # The LFO controllers of the Controller Rack. An older LMMS does not give them.
+    controllers: list[ControllerRef] = []
 
     @classmethod
     def from_socket(cls, d: dict[str, Any]) -> ProjectSummary:
@@ -261,7 +267,7 @@ class Controller(Result):
     # "peak", "midi" or "lfo"
     kind: str
     name: str
-    # Only a Peak Controller effect has a handle and a path
+    # Only a Peak Controller effect and an LFO controller of the rack have a handle and a path
     handle: str | None = None
     path: str | None = None
     # A MIDI link also has "cc", "channel" (0 is all channels) and "inputs". They come
@@ -587,6 +593,39 @@ class ControllerTargets(Result):
     linked: int
     unlinked: int
     replaced: list[ReplacedTarget]
+
+
+class RackController(Ref):
+    """An LFO controller of the Controller Rack."""
+
+    # The place among the rack LFOs, from 0. It can differ from the place in the rack window.
+    index: int
+    name: str
+    # The current value of each of the six knobs. "Oscillator waveform" and
+    # "Frequency Multiplier" give their option name.
+    knobs: dict[str, int | float | str]
+    # The knobs that the LFO controls
+    targets: list[AutomationTarget]
+
+
+class RackControllerList(Result):
+    controllers: list[RackController]
+
+
+class RenamedRackController(RackController):
+    old_name: str
+
+
+class RemovedRackController(Ref):
+    name: str
+
+
+class RackControllerRemoved(Result):
+    removed: RemovedRackController
+    # The links that the removal cut. Each knob went back to its own value.
+    targets: list[AutomationTarget]
+    # Automation clips that controlled a knob of the LFO. They keep their points but control nothing now.
+    automation_to_check: list[Ref]
 
 
 class MidiLink(Result):

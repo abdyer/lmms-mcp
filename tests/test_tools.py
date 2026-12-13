@@ -59,6 +59,13 @@ CHANNEL = {
 }
 CONTROLLER = {"kind": "peak", "name": "Peak Controller", **PEAK_REF}
 MIDI_LINK = {"kind": "midi", "name": "MIDI ch1 ctrl48", "cc": 48, "channel": 1, "inputs": ["APC Key 25:APC Key 25"]}
+LFO_REF = {"handle": "g:controller:60", "path": 'controllers/"Master LFO"'}
+LFO_KNOBS = {
+    "Base value": 0.5, "Oscillator speed": 8, "Oscillator amount": 0.25, "Oscillator phase": 0,
+    "Oscillator waveform": "Triangle", "Frequency Multiplier": "1x",
+}
+LFO_TARGET = {"name": "Bass>Cutoff frequency", "handle": "g:knob:4", "path": 'tracks/"Bass"/knobs/"Cutoff frequency"', "unit": "Hz"}
+LFO = {**LFO_REF, "index": 0, "name": "Master LFO", "knobs": LFO_KNOBS, "targets": [LFO_TARGET]}
 
 # A socket result of each method, in ticks
 RESULTS: dict[str, Any] = {
@@ -67,6 +74,7 @@ RESULTS: dict[str, Any] = {
         "time_signature": {"numerator": 7, "denominator": 8}, "ticks_per_bar": 168, "beats_per_bar": 3.5,
         "length": 1344, "transport": TRANSPORT, "loop": LOOP,
         "tracks": [{**TRACK, "type": "instrument", "name": "Bass"}],
+        "controllers": [{**LFO_REF, "name": "Master LFO"}],
     },
     "list_tracks": {"tracks": [
         TRACK_ENTRY | {"midi": MIDI},
@@ -188,6 +196,12 @@ RESULTS: dict[str, Any] = {
     "set_controller_targets": {
         "controller": PEAK_REF, "targets": [PEAK_TARGET], "linked": 1, "unlinked": 0,
         "replaced": [{**PEAK_TARGET, "controller": {"kind": "midi", "name": "MIDI controller"}}],
+    },
+    "list_controllers": {"controllers": [LFO]},
+    "add_controller": {**LFO, "targets": []},
+    "rename_controller": {**LFO, "old_name": "LFO 1"},
+    "remove_controller": {
+        "removed": {**LFO_REF, "name": "Master LFO"}, "targets": [LFO_TARGET], "automation_to_check": [AUTO_CLIP],
     },
     "remove_send": {**CHANNEL, "sends": [], "removed_sends": [{"to": "mixer/0", "to_index": 0, "amount": 1}]},
     "list_midi_devices": {
@@ -349,6 +363,21 @@ CALLS = [
         {"controller": "e", "remove": ["k1"], "add": ["k2"], "replace": True},
         {"controller": "e", "remove": ["k1"], "add": ["k2"], "replace": True},
     ),
+    (
+        "set_controller_targets",
+        {"controller": 'controllers/"Master LFO"', "add": ['controllers/"Drift LFO"/knobs/"Oscillator amount"']},
+        {"controller": 'controllers/"Master LFO"', "add": ['controllers/"Drift LFO"/knobs/"Oscillator amount"']},
+    ),
+    ("list_controllers", {}, {}),
+    ("list_controllers", {"controller": 'controllers/"Master LFO"'}, {"controller": 'controllers/"Master LFO"'}),
+    ("add_controller", {"name": "Master LFO"}, {"name": "Master LFO"}),
+    (
+        "add_controller",
+        {"name": "Master LFO", "knobs": {"Oscillator speed": 8, "Oscillator waveform": "Triangle", "Base value": 0.5}},
+        {"name": "Master LFO", "knobs": {"Oscillator speed": 8, "Oscillator waveform": "Triangle", "Base value": 0.5}},
+    ),
+    ("rename_controller", {"controller": "controllers/0", "name": "Master LFO"}, {"controller": "controllers/0", "name": "Master LFO"}),
+    ("remove_controller", {"controller": "g:controller:60"}, {"controller": "g:controller:60"}),
     ("list_midi_devices", {}, {}),
     (
         "set_midi_devices",
@@ -420,6 +449,16 @@ async def test_the_summary_gives_beats(client_for, fake):
     assert s["transport"]["position"] == 16
     assert s["loop"] == {"enabled": True, "begin": 0, "end": 16}
     assert "ticks_per_bar" not in s
+    assert s["controllers"] == [{**LFO_REF, "name": "Master LFO"}]
+
+
+async def test_a_summary_from_an_older_lmms_has_no_controllers(client_for, fake):
+    older = {k: v for k, v in RESULTS["get_project_summary"].items() if k != "controllers"}
+    fake.handler = lambda method, params: older
+    async with client_for() as client:
+        result = await client.call_tool("get_project_summary", {})
+    assert not result.is_error, result.content[0].text
+    assert result.structured_content["controllers"] == []
 
 
 async def test_clips_give_beats(client_for, fake):
@@ -689,6 +728,58 @@ async def test_set_controller_targets_gives_the_links_and_the_replaced_controlle
     assert result["replaced"][0]["controller"] == {"kind": "midi", "name": "MIDI controller", "handle": None, "path": None}
 
 
+async def test_list_controllers_gives_the_knobs_and_the_targets(client_for, fake):
+    result = await call(client_for, fake, "list_controllers")
+    assert result["controllers"] == [LFO]
+    knobs = result["controllers"][0]["knobs"]
+    # Options come as names, and whole numbers stay whole
+    assert knobs["Oscillator waveform"] == "Triangle"
+    assert knobs["Oscillator speed"] == 8 and isinstance(knobs["Oscillator speed"], int)
+
+
+async def test_rack_edits_give_the_entry_and_what_changed(client_for, fake):
+    added = await call(client_for, fake, "add_controller", {"name": "Master LFO", "knobs": {"Oscillator speed": 8}})
+    assert added == {**LFO, "targets": []}
+    renamed = await call(client_for, fake, "rename_controller", {"controller": "controllers/0", "name": "Master LFO"})
+    assert (renamed["name"], renamed["old_name"]) == ("Master LFO", "LFO 1")
+    removed = await call(client_for, fake, "remove_controller", {"controller": "controllers/0"})
+    assert removed["removed"] == {**LFO_REF, "name": "Master LFO"}
+    assert removed["targets"] == [LFO_TARGET]
+    assert removed["automation_to_check"] == [AUTO_CLIP]
+
+
+async def test_set_controller_targets_gives_an_lfo_as_the_controller(client_for, fake):
+    fake.handler = lambda method, params: {
+        "controller": LFO_REF, "targets": [LFO_TARGET], "linked": 1, "unlinked": 0, "replaced": [],
+    }
+    async with client_for() as client:
+        result = await client.call_tool("set_controller_targets", {"controller": 'controllers/"Master LFO"', "add": ["k"]})
+    assert not result.is_error, result.content[0].text
+    assert result.structured_content["controller"] == LFO_REF
+
+
+async def test_a_wrong_lfo_knob_value_reaches_the_model(client_for, fake):
+    fake.script = [FakeError(-32602, "knobs['Oscillator waveform']: 'User-defined' is not an option.",
+                             {"reason": "unknown_option", "param": "knobs", "knob": "Oscillator waveform"})]
+    async with client_for() as client:
+        result = await client.call_tool("add_controller", {"name": "L", "knobs": {"Oscillator waveform": "User-defined"}})
+    assert result.is_error
+    assert "'User-defined' is not an option." in result.content[0].text
+    assert "option label" in result.content[0].text
+
+
+async def test_an_unknown_lfo_knob_name_gives_the_names(client_for, fake):
+    names = list(LFO_KNOBS)
+    fake.script = [FakeError(-32602, "'Speed' is not a knob of an LFO controller.",
+                             {"reason": "unknown_knob", "param": "knobs", "knob": "Speed", "names": names})]
+    async with client_for() as client:
+        result = await client.call_tool("add_controller", {"name": "L", "knobs": {"Speed": 8}})
+    assert result.is_error
+    text = result.content[0].text
+    assert "Nothing was added." in text
+    assert '"Oscillator speed"' not in text and "Oscillator speed" in text
+
+
 RICH_KNOB = {
     **KNOB, "name": "Env attack", "unit": None, "time_ms": 1250, "options": None, "unused": True,
     "description": "Time = 5 s x value^2", "controlled": True, "controller": CONTROLLER,
@@ -950,28 +1041,52 @@ async def test_the_effect_mixer_and_controller_descriptions_state_the_rules():
         assert words in by_name["list_params"], words
 
 
+async def test_the_rack_descriptions_state_the_rules():
+    listed, _ = await tools()
+    by_name = {t.name: t.description for t in listed}
+    for name in ("add_controller", "rename_controller", "remove_controller"):
+        assert "cannot be undone" in by_name[name], name
+    assert "the links are cut" in by_name["remove_controller"]
+    assert "Ask the user to confirm first" in by_name["remove_controller"]
+    assert "automation_to_check" in by_name["remove_controller"]
+    assert "nothing is added" in by_name["add_controller"]
+    assert "old_name" in by_name["rename_controller"]
+    assert "period in" in by_name["list_controllers"]
+    text = by_name["set_controller_targets"]
+    for words in ("rack LFO", '"Oscillator waveform"', '"Frequency Multiplier"', "whole-number knobs", "loop"):
+        assert words in text, words
+    by_schema = {t.name: t.input_schema for t in listed}
+    assert 'controllers/"Master LFO"' in by_schema["set_controller_targets"]["properties"]["controller"]["description"]
+    assert "loses its knob links" in by_schema["set_automation"]["properties"]["replace"]["description"]
+
+
 async def test_the_new_tools_have_the_right_annotations():
     listed, _ = await tools()
     by_name = {t.name: t.annotations for t in listed}
-    for name in ("find_effects", "list_effects", "list_mixer_channels"):
+    for name in ("find_effects", "list_effects", "list_mixer_channels", "list_controllers"):
         assert by_name[name].read_only_hint is True, name
-    for name in ("remove_effect", "remove_mixer_channel", "remove_send"):
+    for name in ("remove_effect", "remove_mixer_channel", "remove_send", "remove_controller"):
         assert by_name[name].destructive_hint is True, name
-    for name in ("move_effect", "rename_mixer_channel", "move_mixer_channel"):
+    assert by_name["add_controller"].destructive_hint is False
+    for name in ("move_effect", "rename_mixer_channel", "move_mixer_channel", "rename_controller"):
         assert by_name[name].idempotent_hint is True, name
 
 
 async def test_the_primer_is_there_and_short():
     _, instructions = await tools()
     assert instructions == bridge.INSTRUCTIONS
-    assert len(instructions) < 4000
+    assert len(instructions) < 4500
     for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo", "#<n>",
                  "find_files", "needs_file", "load_file", "file_types", "pattern_editor/", "set_steps",
                  'tracks/"Bass"/effects/"Delay"', 'mixer/"Drums"', "mixer/0", 'mixer/"Drums"/sends/"Reverb"',
                  '"Filter enabled"', '"Arpeggio enabled"', '"Osc 1 wavetable enabled"', '"Send to Reverb"',
                  "unused", "Peak Controller", "set_controller_targets", '"Base value"', '"Modulation amount"',
                  "ask the user before you remove a mixer channel",
-                 "To repeat a loop, use duplicate_clip, not one add call for each copy"):
+                 "To repeat a loop, use duplicate_clip, not one add call for each copy",
+                 'controllers/"Master LFO"', 'controllers/"Master LFO"/knobs/"Oscillator speed"', "controllers/<n>",
+                 "list_controllers", "add_controller", "rename_controller", "remove_controller",
+                 "rack controller tools cannot be undone", "ask the user before you remove a mixer channel or a rack controller",
+                 "no points loses its links when the project is saved and opened again"):
         assert word in instructions, word
 
 
