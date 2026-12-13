@@ -1067,6 +1067,60 @@ async def test_list_controllers_gives_the_kind_and_the_macro_midi_input(client_f
     assert drive["midi"] is None
 
 
+async def test_list_controllers_gives_the_missing_devices_of_a_macro(client_for, fake):
+    kept = {**MACRO_MIDI, "inputs": [], "missing": ["APC Key 25:APC Key 25"]}
+    none_missing = {**MACRO, "index": 2, "name": "Drive", "midi": {**MACRO_MIDI, "missing": []}}
+    fake.handler = lambda method, params: {"controllers": [{**MACRO, "midi": kept}, none_missing]}
+    async with client_for() as client:
+        result = await client.call_tool("list_controllers", {})
+    assert not result.is_error, result.content[0].text
+    macro, drive = result.structured_content["controllers"]
+    assert macro["midi"] == kept
+    # An empty missing list is not shown
+    assert drive["midi"] == MACRO_MIDI
+
+
+async def test_a_macro_input_from_an_lmms_without_missing_gives_no_missing(client_for, fake):
+    fake.handler = lambda method, params: {"controllers": [MACRO]}
+    async with client_for() as client:
+        result = await client.call_tool("list_controllers", {})
+    assert "missing" not in result.structured_content["controllers"][0]["midi"]
+
+
+async def test_set_midi_controller_on_a_macro_gives_the_dropped_missing_devices(client_for, fake):
+    old = {"cc": 48, "channel": 1, "inputs": [], "missing": ["APC Key 25:APC Key 25"]}
+    fake.handler = lambda method, params: {
+        "knob": MACRO_VALUE, "via": "macro_input", "controller": MACRO_CONTROLLER,
+        "midi": {**MACRO_MIDI, "missing": []}, "replaced": old,
+    }
+    async with client_for() as client:
+        result = await client.call_tool("set_midi_controller", {"knob": MACRO_VALUE["path"], "cc": 48, "channel": 1})
+    assert not result.is_error, result.content[0].text
+    content = result.structured_content
+    # The new input has no missing devices: missing is not shown. replaced shows the dropped ones.
+    assert content["midi"] == MACRO_MIDI
+    assert content["replaced"] == old
+
+
+async def test_a_macro_input_with_missing_devices_shows_them_in_midi(client_for, fake):
+    kept = {**MACRO_MIDI, "missing": ["Launch Control:Launch Control"]}
+    fake.handler = lambda method, params: {
+        "knob": MACRO_VALUE, "via": "macro_input", "controller": MACRO_CONTROLLER, "midi": kept, "replaced": None,
+    }
+    async with client_for() as client:
+        result = await client.call_tool("set_midi_controller", {"knob": MACRO_VALUE["path"], "cc": 48, "channel": 1})
+    assert not result.is_error, result.content[0].text
+    assert result.structured_content["midi"] == kept
+
+
+async def test_the_macro_texts_name_the_missing_devices(client_for):
+    async with client_for() as client:
+        listed = {t.name: t for t in (await client.list_tools()).tools}
+    listing = " ".join(listed["list_controllers"].description.split())
+    for words in ("`missing` (only when not empty)", "not connected", "when it comes back", "ask the user to connect it"):
+        assert words in listing, words
+
+
 async def test_rack_entries_from_an_lmms_without_kind_give_no_kind(client_for, fake):
     rack = await call(client_for, fake, "list_controllers")
     assert "kind" not in rack["controllers"][0] and "midi" not in rack["controllers"][0]
@@ -1470,11 +1524,10 @@ async def test_the_primer_is_there_and_short():
                  'tracks/"Bass"/effects/"Delay"', 'mixer/"Drums"', "mixer/0", 'mixer/"Drums"/sends/"Reverb"',
                  '"Filter enabled"', '"Arpeggio enabled"', '"Osc 1 wavetable enabled"', '"Send to Reverb"',
                  "unused", "Peak Controller", "set_controller_targets", '"Base value"', '"Modulation amount"',
-                 "ask the user before you remove a mixer channel",
                  "To repeat a loop, use duplicate_clip, not one add call for each copy",
                  'controllers/"Master LFO"', 'controllers/"Master LFO"/knobs/"Oscillator speed"', "controllers/<n>",
                  "list_controllers", "add_controller", "rename_controller", "remove_controller",
-                 "rack controller tools cannot be undone", "ask the user before you remove a mixer channel or a rack controller",
+                 "rack controller tools cannot be undone", "ask the user before you remove a track, a mixer channel or a rack controller",
                  "no points loses its links when the project is saved and opened again",
                  "The sync length is in beats", "Custom n/d in LMMS is n/d beats", "sync null stops sync",
                  "so does a value", "automation clip on the knob wins over sync",
@@ -1486,7 +1539,9 @@ async def test_the_primer_is_there_and_short():
                  'set_midi_controller on "Value"', "own MIDI input (no range)", "the APC, set_param and automation",
                  "the last write wins", 'A link on "Value" stops all three',
                  "open_project opens a song", "save_project first", "ask the user before discard",
-                 "(New, Open or open_project)", "set_loop, open_project and"):
+                 "(New, Open or open_project)", "set_loop, open_project and",
+                 "not connected (missing) and connects it when it comes back", "ask the user to connect it",
+                 'set_midi_controller on "Value" drops it', "driver_error not null: ask the user to restart LMMS"):
         assert word in instructions, word
 
 
@@ -1507,6 +1562,36 @@ async def test_a_raw_driver_gives_empty_lists(client_for, fake):
     async with client_for() as client:
         result = await client.call_tool("list_midi_devices", {})
     assert result.structured_content == raw
+
+
+async def test_list_midi_devices_gives_the_driver_error(client_for, fake):
+    error = "CoreMIDI cannot connect to the MIDI server of macOS (status -304). There are no MIDI devices until you restart LMMS."
+    failed = {"driver": "CoreMIDI", "has_device_list": True, "inputs": [], "outputs": [], "driver_error": error}
+    fake.handler = lambda method, params: failed
+    async with client_for() as client:
+        result = await client.call_tool("list_midi_devices", {})
+    assert not result.is_error, result.content[0].text
+    assert result.structured_content == failed
+
+
+async def test_a_working_driver_gives_driver_error_null(client_for, fake):
+    working = {**RESULTS["list_midi_devices"], "driver_error": None}
+    fake.handler = lambda method, params: working
+    async with client_for() as client:
+        result = await client.call_tool("list_midi_devices", {})
+    assert result.structured_content == working
+
+
+async def test_an_lmms_without_driver_error_gives_no_driver_error(client_for, fake):
+    assert "driver_error" not in await call(client_for, fake, "list_midi_devices")
+
+
+async def test_the_list_midi_devices_text_says_to_restart_lmms(client_for):
+    async with client_for() as client:
+        listed = {t.name: t for t in (await client.list_tools()).tools}
+    description = " ".join(listed["list_midi_devices"].description.split())
+    for words in ("driver_error not null", "the driver cannot work (no devices)", "ask the user to restart LMMS"):
+        assert words in description, words
 
 
 async def test_tracks_give_their_midi_devices(client_for, fake):

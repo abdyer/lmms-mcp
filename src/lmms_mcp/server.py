@@ -36,8 +36,8 @@ is 4 beats; get_project_summary gives beats_per_bar). A position goes to the nea
 A pitch is a MIDI number or a note name: C4 = 60, F#3, Bb2. Note volume is 0 to 200 \
 (100 is normal) and pan is -100 (left) to 100 (right). There is no MIDI velocity.
 
-Objects: tracks, clips, effects, mixer channels, rack controllers and knobs have a handle (for example \
-"a91f:track:12") and a path (for example tracks/"Bass", tracks/0/clips/2, \
+Objects: tracks, clips, effects, mixer channels, rack controllers and knobs have a handle \
+and a path (for example tracks/"Bass", \
 tracks/"Bass"/knobs/"Volume"). Tools accept either. A handle is \
 valid until the project is replaced (New, Open or open_project) or the object is \
 deleted or undone; then list again. Index paths change when objects are added or removed. \
@@ -72,7 +72,9 @@ seconds, not a frequency.
 Macro: add_controller kind "macro" gives one knob, "Value" (0 to 1). Link targets to it \
 with set_controller_targets and link ranges. set_midi_controller on "Value" sets the \
 Macro's own MIDI input (no range), so the APC, set_param and automation all move it; the \
-last write wins. A link on "Value" stops all three.
+last write wins. A link on "Value" stops all three. A Macro keeps a saved device that \
+is not connected (missing) and connects it when it comes back: ask the user to \
+connect it. set_midi_controller on "Value" drops it.
 
 Link range: min and max are the knob values at controller 0 and 1, in the knob's \
 units (option names on a knob with options). min above max inverts the link. Set them \
@@ -88,13 +90,13 @@ nothing until the link is removed. off_beat_syncs and sync_off_beat show synced 
 off the beat.
 
 Automation: a clip with knob links but no points loses its links when the \
-project is saved and opened again. Give a linked clip at least one point.
+project is saved and opened again.
 
 MIDI devices: a track plays from a MIDI keyboard or pad controller when \
 set_midi_devices gives it an input from list_midi_devices. Each list \
 replaces all devices of its direction, so read the track (list_tracks, midi) first. \
-Remove devices with set_midi_devices, not with the "Receive MIDI-events" switch. \
-Link a hardware knob (a MIDI CC) to an LMMS knob with set_midi_controller.
+Link a hardware knob (a MIDI CC) to an LMMS knob with set_midi_controller. \
+driver_error not null: ask the user to restart LMMS.
 
 Files: to play a sample, call find_files, then add_instrument_track with a plugin \
 whose needs_file is true, then load_file. \
@@ -109,8 +111,8 @@ before add_effect, and list_params before set_param. One edit call is one undo s
 undo can also undo the user's own edits. \
 The add_*_track tools, remove_track, the mixer channel and send tools, \
 set_automation_targets, set_controller_targets, set_midi_controller, set_loop, open_project and \
-the rack controller tools cannot be undone; ask the user before you remove a track, and ask the \
-user before you remove a mixer channel or a rack controller.
+the rack controller tools cannot be undone; ask the user before you remove a track, a mixer \
+channel or a rack controller.
 """
 
 
@@ -1256,7 +1258,9 @@ async def list_controllers(
     """List the LFO and Macro controllers of the Controller Rack, with their knob values and the knobs they control.
 
     `kind` is "lfo" or "macro". A Macro has one knob, "Value" (0 to 1), and `midi`: its MIDI
-    input (cc, channel, inputs) or null. An LFO gives six knobs by name: "Base value", "Oscillator speed" (the period in
+    input (cc, channel, inputs) or null. `missing` (only when not empty) lists saved input
+    devices that are not connected: the Macro connects each one when it comes back, so ask
+    the user to connect it. An LFO gives six knobs by name: "Base value", "Oscillator speed" (the period in
     seconds, not a frequency), "Oscillator amount", "Oscillator phase", "Oscillator
     waveform" and "Frequency Multiplier" (option names). Change a knob with set_param on
     controllers/"Name"/knobs/"Knob name"; list_params on the LFO gives the ranges. Each
@@ -1343,7 +1347,8 @@ async def list_midi_devices(ctx: Context[LmmsLink]) -> models.MidiDevices:
 
     The list comes from the MIDI driver when LMMS starts. A device that is connected
     later is not in it, and a listed device is possibly not connected now: ask the user
-    to connect the device, then restart LMMS. On macOS, a device whose name is not ASCII
+    to connect the device, then restart LMMS. driver_error not null: the driver cannot
+    work (no devices); ask the user to restart LMMS. On macOS, a device whose name is not ASCII
     is in the list, but its notes do not arrive.
 
     automatic: true marks the input that LMMS gives to the track whose piano has the

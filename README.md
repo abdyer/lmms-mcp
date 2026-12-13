@@ -144,7 +144,10 @@ There is one tool for each control socket method:
   example an APC knob), with no range. The MIDI input, `set_param` and an automation clip
   can all move "Value", and the last write wins. A link on "Value" stops all three. Rack
   entries show `kind`, and a Macro shows `midi`. This needs an LMMS with the Macro
-  controller on the control socket.
+  controller on the control socket. A Macro keeps a saved MIDI device that is not
+  connected, and connects it when it comes back. `midi` then shows the device in
+  `missing` (only when there is one). `set_midi_controller` on "Value" drops these
+  devices, and its `replaced` shows them.
 - Open a song: `open_project` opens a `.mmp` or `.mmpz` file (an absolute path), like
   File > Open, with no dialog. When the song has unsaved changes, LMMS refuses: save first
   with `save_project`, or give `discard: true` to lose the changes. The open stops playback
@@ -156,6 +159,8 @@ There is one tool for each control socket method:
   devices of an instrument track or a Pattern Editor row, and `list_tracks` shows them in
   `midi`. Each list replaces the full set of its direction, so the model reads the track
   first to keep the other devices. `[]` removes all devices and leaves the switch on.
+  When the MIDI driver cannot work (for example CoreMIDI cannot connect), the lists are
+  empty and `driver_error` gives the cause; the user must restart LMMS.
   - Remove devices with `set_midi_devices`, not with the "Receive MIDI-events" or "Send
     MIDI-events" switch. A switch that goes off forgets the devices, and undo does not bring
     them back. After that, a redo of an earlier device step also gives no device.
