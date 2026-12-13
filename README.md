@@ -130,6 +130,14 @@ There is one tool for each control socket method:
   a negative "Modulation amount". `set_param` on a linked knob is an error. A link has no
   undo step; the model asks you before it takes over a knob that another controller (for
   example your MIDI controller) controls.
+- Link ranges: each controller link has a range, `min` and `max`: the knob values at
+  controller 0 and 1, in the knob's units (option names on a choice list). `min` above
+  `max` turns the link upside down. Give the range in an `add` entry
+  `{"knob", "min", "max"}` of `set_controller_targets`, or with `min` and `max` of
+  `set_midi_controller`. A second call on a linked knob changes only the range; `null`
+  puts an end back to the knob's limit, and `replace` resets the range. `list_params`
+  shows `link_range`, and each target entry shows `min` and `max`. This needs an LMMS
+  with link ranges on the control socket.
 - MIDI devices: `list_midi_devices` gives the MIDI inputs and outputs that LMMS knows, by
   their full names, for example `APC Key 25:APC Key 25`. `set_midi_devices` chooses the
   devices of an instrument track or a Pattern Editor row, and `list_tracks` shows them in

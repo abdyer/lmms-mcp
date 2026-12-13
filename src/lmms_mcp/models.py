@@ -263,6 +263,8 @@ class KnobData(Result):
     sync_stopped: float | None = None
     # Only in a set_param result: true if the sync set the LFO multiplier back to x1
     multiplier_reset: bool | None = None
+    # Only on a controlled knob: the knob values at controller 0 (min) and 1 (max)
+    link_range: LinkRange | None = None
 
     @model_serializer(mode="wrap")
     def _drop_empty_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -274,8 +276,25 @@ class KnobData(Result):
 
 _KNOB_DATA_FIELDS = frozenset((
     "unit", "time_ms", "options", "unused", "description", "controller",
-    "sync", "sync_off_beat", "sync_stopped", "multiplier_reset",
+    "sync", "sync_off_beat", "sync_stopped", "multiplier_reset", "link_range", "min", "max",
 ))
+
+
+class LinkRange(Result):
+    """The range of a controller link, in the knob's own units. min above max turns the link upside down."""
+
+    # The knob value at controller 0
+    min: bool | int | float
+    # The knob value at controller 1
+    max: bool | int | float
+    # Only on a knob with options: the option names of min and max
+    min_option: str | None = None
+    max_option: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_missing_options(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        return {k: v for k, v in data.items() if not (v is None and k in ("min_option", "max_option"))}
 
 
 class Controller(Result):
@@ -374,6 +393,10 @@ class AutomationTarget(KnobData):
     # None for a knob that no track holds, for example the tempo
     handle: str | None
     path: str | None
+    # Only on a controller target: the range of the link, the knob values at controller 0
+    # (min) and 1 (max). An option index on a knob with options.
+    min: bool | int | float | None = None
+    max: bool | int | float | None = None
 
 
 class AutomationPoint(Result):
@@ -617,7 +640,17 @@ class ControllerTargets(Result):
     targets: list[AutomationTarget]
     linked: int
     unlinked: int
+    # The knobs that were linked already and got a new range. An LMMS without link
+    # ranges does not give it.
+    ranged: int | None = None
     replaced: list[ReplacedTarget]
+
+    @model_serializer(mode="wrap")
+    def _drop_missing_ranged(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if data.get("ranged") is None:
+            data.pop("ranged", None)
+        return data
 
 
 class RackController(Ref):
@@ -657,7 +690,9 @@ class MidiLink(Result):
     knob: AutomationTarget
     # None after a remove
     controller: Controller | None
-    # The controller that the knob had before, or None
+    # The controller that the knob had before, or None. A MIDI link with the same CC and
+    # channel only changes the range: replaced is then None. A replaced link also gives
+    # "min" and "max", its old range, as extra keys.
     replaced: Controller | None
 
 

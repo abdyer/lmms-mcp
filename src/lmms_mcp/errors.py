@@ -165,6 +165,11 @@ def describe(code: int, message: str, data: dict[str, Any]) -> str:
             f"{message} Nothing changed. Use a sync length from {data.get('min_beats')} to "
             f"{data.get('max_beats')} beats, or change the tempo first. (param: sync)"
         )
+    if code == INVALID_PARAMS and reason == "out_of_range" and _is_range_end(data):
+        return (
+            f"{message} Nothing changed. Give each end of the link range from {data.get('min')} to "
+            f"{data.get('max')} (the knob's limits), or null for the limit.{_extras(data)}"
+        )
     if code in (INVALID_PARAMS, NOT_ALLOWED) and reason in _HINTS:
         return f"{message} {_HINTS[reason]}{_extras(data)}"
     if code in (INVALID_PARAMS, NOT_ALLOWED, NOT_FOUND):
@@ -212,6 +217,11 @@ _HINTS = {
     "conflicting_params": "Nothing changed. Use two calls.",
     "out_of_range": "Nothing changed. Use a value from min to max.",
     "not_whole": "Nothing changed. Use a whole number.",
+    "off_step": "Nothing changed. Give an end that is on the knob's step (min + n x step, see list_params), "
+    "or null for the limit.",
+    "empty_range": "Nothing changed. min and max of a link must differ. To turn the link upside down, "
+    "give min above max.",
+    "unknown_field": 'Nothing changed. An add entry is a knob, or an object with only "knob", "min" and "max".',
     "not_tempo_sync": "Nothing changed. Only a knob with sync in list_params can sync. Use value.",
     "not_a_note_length": "Nothing changed. Use a length in beats that is a fraction n/d (n and d from 1 to 32), "
     "for example 0.5, 0.75 or 0.3333.",
@@ -308,7 +318,8 @@ def _detail(key: str, value: Any) -> str:
 def _extras(data: dict[str, Any], sep: str = " ") -> str:
     """Show the useful keys of `data` after the message."""
     parts = []
-    for key in ("param", "reason", "index", "type", "kind", "plugin", "file", "valid", "options", "min", "max"):
+    for key in ("param", "reason", "index", "field", "type", "kind", "plugin", "file", "valid", "options", "min", "max",
+                "step"):
         if key in data:
             parts.append(f"{key}: {_short(data[key])}")
     if isinstance(data.get("controller"), dict):
@@ -318,6 +329,11 @@ def _extras(data: dict[str, Any], sep: str = " ") -> str:
     if not parts:
         return ""
     return f"{sep}({'; '.join(parts)})" if sep == " " else sep + ", ".join(parts)
+
+
+def _is_range_end(data: dict[str, Any]) -> bool:
+    """True for an error on an end of a link range: param min or max, or a field of an add entry."""
+    return data.get("param") in ("min", "max") or data.get("field") in ("min", "max")
 
 
 def _controller(controller: dict[str, Any]) -> str:

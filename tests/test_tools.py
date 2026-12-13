@@ -399,6 +399,22 @@ CALLS = [
     ),
     ("set_midi_controller", {"knob": "k", "cc": 7, "replace": True}, {"knob": "k", "cc": 7, "replace": True}),
     ("set_midi_controller", {"knob": "k", "cc": None}, {"knob": "k", "cc": None}),
+    # A range: an omitted end is not sent, a null end is sent as null
+    ("set_midi_controller", {"knob": "k", "cc": 48, "min": 20, "max": 80}, {"knob": "k", "cc": 48, "min": 20, "max": 80}),
+    ("set_midi_controller", {"knob": "k", "cc": 48, "min": None}, {"knob": "k", "cc": 48, "min": None}),
+    ("set_midi_controller", {"knob": "k", "cc": 48, "max": "Saw"}, {"knob": "k", "cc": 48, "max": "Saw"}),
+    ("set_midi_controller", {"knob": "k", "cc": 64, "min": True, "max": False},
+     {"knob": "k", "cc": 64, "min": True, "max": False}),
+    (
+        "set_controller_targets",
+        {"controller": "e", "add": ["k1", {"knob": "k2", "min": 0.5, "max": 2000}, {"knob": "k3", "min": None},
+                                    {"knob": "k4", "max": "Saw"}, {"knob": "k5"}]},
+        {"controller": "e", "add": ["k1", {"knob": "k2", "min": 0.5, "max": 2000}, {"knob": "k3", "min": None},
+                                    {"knob": "k4", "max": "Saw"}, {"knob": "k5"}]},
+    ),
+    # Other fields go to LMMS, which gives unknown_field
+    ("set_controller_targets", {"controller": "e", "add": [{"knob": "k", "low": 1}]},
+     {"controller": "e", "add": [{"knob": "k", "low": 1}]}),
     ("save_project", {}, {}),
     ("save_project", {"path": "/music/a.mmp", "overwrite": True}, {"path": "/music/a.mmp", "overwrite": True}),
 ]
@@ -818,6 +834,137 @@ async def test_the_sync_descriptions_state_the_rules():
     assert "sync" in by_name["list_params"]
 
 
+RANGED_TARGET = {**LFO_TARGET, "min": 200, "max": 2000}
+
+
+async def test_list_params_gives_the_link_range_of_each_controlled_knob(client_for, fake):
+    cutoff = {**KNOB, "name": "Cutoff frequency", "controlled": True, "controller": CONTROLLER,
+              "link_range": {"min": 2000, "max": 200}}
+    wave = {**KNOB, "name": "Waveform", "type": "combo", "min": 0, "max": 3, "step": 1, "value": 0, "default": 0,
+            "options": ["Sine", "Triangle", "Saw", "Square"], "controlled": True, "controller": CONTROLLER,
+            "link_range": {"min": 0, "max": 2, "min_option": "Sine", "max_option": "Saw"}}
+    fake.handler = lambda method, params: {"target": LFO_REF, "knobs": [cutoff, wave, KNOB], "groups": []}
+    async with client_for() as client:
+        result = await client.call_tool("list_params", {"target": 'tracks/"Bass"'})
+    assert not result.is_error, result.content[0].text
+    cutoff, wave, volume = result.structured_content["knobs"]
+    # min above max: the link is upside down
+    assert cutoff["link_range"] == {"min": 2000, "max": 200}
+    assert wave["link_range"] == {"min": 0, "max": 2, "min_option": "Sine", "max_option": "Saw"}
+    assert "link_range" not in volume
+
+
+async def test_set_controller_targets_gives_ranged_and_the_ranges(client_for, fake):
+    old = {**PEAK_TARGET, "min": 0, "max": 200, "controller": {"kind": "midi", "name": "MIDI controller"}}
+    fake.handler = lambda method, params: {
+        "controller": LFO_REF, "targets": [RANGED_TARGET], "linked": 0, "unlinked": 0, "ranged": 1, "replaced": [old],
+    }
+    async with client_for() as client:
+        result = await client.call_tool("set_controller_targets", {
+            "controller": 'controllers/"Master LFO"', "add": [{"knob": LFO_TARGET["path"], "min": 200, "max": 2000}],
+        })
+    assert not result.is_error, result.content[0].text
+    assert fake.sent[-1]["params"]["add"] == [{"knob": LFO_TARGET["path"], "min": 200, "max": 2000}]
+    content = result.structured_content
+    assert (content["linked"], content["unlinked"], content["ranged"]) == (0, 0, 1)
+    assert content["targets"] == [RANGED_TARGET]
+    # The replaced link gives its old range
+    assert (content["replaced"][0]["min"], content["replaced"][0]["max"]) == (0, 200)
+
+
+async def test_set_controller_targets_from_an_lmms_without_ranges_gives_no_ranged(client_for, fake):
+    result = await call(client_for, fake, "set_controller_targets", {"controller": "e", "add": ["k"]})
+    assert "ranged" not in result
+    assert "min" not in result["targets"][0] and "max" not in result["targets"][0]
+
+
+async def test_list_controllers_and_list_effects_give_the_range_of_each_target(client_for, fake):
+    peak = {**PEAK, "targets": [{**PEAK_TARGET, "min": 100, "max": 0}]}
+    fake.handler = lambda method, params: (
+        {"controllers": [{**LFO, "targets": [RANGED_TARGET]}]} if method == "list_controllers"
+        else {"target": TRACK, "enabled": True, "effects": [peak]}
+    )
+    async with client_for() as client:
+        rack = await client.call_tool("list_controllers", {})
+        effects = await client.call_tool("list_effects", {"target": 'tracks/"Kick"'})
+    assert not rack.is_error, rack.content[0].text
+    assert not effects.is_error, effects.content[0].text
+    assert rack.structured_content["controllers"][0]["targets"] == [RANGED_TARGET]
+    target = effects.structured_content["effects"][0]["targets"][0]
+    assert (target["min"], target["max"]) == (100, 0)
+
+
+async def test_a_second_midi_link_call_changes_only_the_range(client_for, fake):
+    fake.handler = lambda method, params: {
+        "knob": {**PEAK_TARGET, "min": 20, "max": 80}, "controller": MIDI_LINK, "replaced": None,
+    }
+    async with client_for() as client:
+        result = await client.call_tool("set_midi_controller", {"knob": "k", "cc": 48, "channel": 1, "min": 20, "max": 80})
+    assert not result.is_error, result.content[0].text
+    assert fake.sent[-1]["params"] == {"knob": "k", "cc": 48, "channel": 1, "min": 20, "max": 80}
+    content = result.structured_content
+    assert (content["knob"]["min"], content["knob"]["max"]) == (20, 80)
+    assert content["replaced"] is None
+
+
+async def test_a_replaced_midi_link_gives_its_old_range(client_for, fake):
+    fake.handler = lambda method, params: {
+        "knob": {**PEAK_TARGET, "min": 0, "max": 200}, "controller": MIDI_LINK,
+        "replaced": {"kind": "midi", "name": "MIDI ch1 ctrl49", "cc": 49, "channel": 1, "inputs": [], "min": 50, "max": 150},
+    }
+    async with client_for() as client:
+        result = await client.call_tool("set_midi_controller", {"knob": "k", "cc": 48, "replace": True})
+    assert not result.is_error, result.content[0].text
+    replaced = result.structured_content["replaced"]
+    assert (replaced["min"], replaced["max"]) == (50, 150)
+
+
+async def test_a_range_error_reaches_the_model(client_for, fake):
+    def handler(method, params):
+        raise FakeError(-32602, "add[0].min: The value is out of range.",
+                        {"reason": "out_of_range", "param": "add", "index": 0, "field": "min", "min": 0, "max": 200})
+
+    fake.handler = handler
+    async with client_for() as client:
+        result = await client.call_tool("set_controller_targets", {"controller": "e", "add": [{"knob": "k", "min": 300}]})
+    assert result.is_error
+    text = result.content[0].text
+    assert "add[0].min: The value is out of range." in text
+    assert "from 0 to 200" in text and "null for the limit" in text
+
+
+async def test_the_range_arguments_have_no_default():
+    async with Client(bridge.mcp, raise_exceptions=True) as client:
+        listed = {t.name: t for t in (await client.list_tools()).tools}
+    midi = listed["set_midi_controller"].input_schema
+    assert midi["required"] == ["knob", "cc"]
+    targets = listed["set_controller_targets"].input_schema
+    entry = targets["$defs"]["LinkEntry"]
+    assert entry["required"] == ["knob"]
+    for schema in (midi["properties"], entry["properties"]):
+        for end in ("min", "max"):
+            # No default: an omitted end stays as it is, and a null end is the knob's limit
+            assert "default" not in schema[end], end
+            assert {"type": "null"} in schema[end]["anyOf"] and {"type": "string"} in schema[end]["anyOf"]
+            assert "null" in schema[end]["description"]
+    assert '{"knob", "min", "max"}' in targets["properties"]["add"]["description"]
+    knob = listed["list_params"].output_schema["$defs"]["Knob"]["properties"]
+    assert "link_range" in knob
+    assert "ranged" in listed["set_controller_targets"].output_schema["properties"]
+
+
+async def test_the_range_descriptions_state_the_rules():
+    listed, _ = await tools()
+    by_name = {t.name: " ".join(t.description.split()) for t in listed}
+    for words in ("controller 0 and 1", "step", "min above max inverts", "ranged", "old range"):
+        assert words in by_name["set_controller_targets"], words
+    for words in ("from min to max of this call", "step", "upside down", "changes only the range", "replaced is null"):
+        assert words in by_name["set_midi_controller"], words
+    for words in ("link_range", "min_option", "max_option"):
+        assert words in by_name["list_params"], words
+    assert "min and max" in by_name["list_effects"] and "min and max" in by_name["list_controllers"]
+
+
 async def test_mixer_arguments_are_checked_by_the_schema(client_for, fake):
     async with client_for() as client:
         moved = await client.call_tool("move_mixer_channel", {"channel": "mixer/1", "position": 0})
@@ -1196,7 +1343,10 @@ async def test_the_primer_is_there_and_short():
                  "no points loses its links when the project is saved and opened again",
                  "The sync length is in beats", "Custom n/d in LMMS is n/d beats", "sync null stops sync",
                  "so does a value", "automation clip on the knob wins over sync",
-                 "A controller link keeps sync, but sync does nothing", "off_beat_syncs"):
+                 "A controller link keeps sync, but sync does nothing", "off_beat_syncs",
+                 "min and max are the knob values at controller 0 and 1", "option names", "min above max inverts",
+                 '{"knob", "min", "max"}', "A second call on a linked knob changes only the range",
+                 "null puts an end back to the knob's limit", "replace resets the range", "link range"):
         assert word in instructions, word
 
 
