@@ -69,10 +69,10 @@ list_controllers, add_controller, rename_controller and remove_controller. Link 
 LFO with set_controller_targets. "Oscillator speed" is the period in \
 seconds, not a frequency.
 
-Macro: add_controller kind "macro" gives one knob, "Value" (0 to 1). Link targets to it \
-with set_controller_targets and link ranges. set_midi_controller on "Value" sets the \
-Macro's own MIDI input (no range), so the APC, set_param and automation all move it; the \
-last write wins. A link on "Value" stops all three. A Macro keeps a saved device that \
+Macro: add_controller kind "macro" gives one knob, "Value" (0 to 1). Link targets \
+with set_controller_targets and link ranges. set_midi_controller on "Value" sets its \
+own MIDI input (no range), so the APC, set_param and automation move it; the APC must \
+pass the value first (pickup), and a clip blocks it. A link on "Value" stops all three. A Macro keeps a saved device that \
 is not connected (missing) and connects it when it comes back: ask the user to \
 connect it. set_midi_controller on "Value" drops it.
 

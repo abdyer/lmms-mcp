@@ -1542,7 +1542,7 @@ async def test_the_new_tools_have_the_right_annotations():
 async def test_the_primer_is_there_and_short():
     _, instructions = await tools()
     assert instructions == bridge.INSTRUCTIONS
-    assert len(instructions) < 5450
+    assert len(instructions) < 5480
     for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo", "#<n>",
                  "find_files", "needs_file", "load_file", "file_types", "pattern_editor/", "set_steps",
                  'tracks/"Bass"/effects/"Delay"', 'mixer/"Drums"', "mixer/0", 'mixer/"Drums"/sends/"Reverb"',
@@ -1561,7 +1561,8 @@ async def test_the_primer_is_there_and_short():
                  "null puts an end back to the knob's limit", "replace resets the range", "link range",
                  'add_controller kind "macro"', 'one knob, "Value" (0 to 1)', "set_controller_targets and link ranges",
                  'set_midi_controller on "Value"', "own MIDI input (no range)", "the APC, set_param and automation",
-                 "the last write wins", 'A link on "Value" stops all three',
+                 "the APC must", "pass the value first (pickup), and a clip blocks it",
+                 'A link on "Value" stops all three',
                  "open_project opens a song", "save_project first", "ask the user before discard",
                  "(New, Open or open_project)", "set_loop, open_project and",
                  "not connected (missing) and connects it when it comes back", "ask the user to connect it",
