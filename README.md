@@ -50,7 +50,7 @@ There is one tool for each control socket method:
 
 | Read | Edit |
 |---|---|
-| `get_project_summary` | `add_instrument_track`, `rename_track`, `remove_track` |
+| `get_project_summary` | `add_instrument_track`, `rename_track`, `edit_track`, `remove_track` |
 | `list_tracks` | `load_file` |
 | `list_clips` | `add_midi_clip`, `edit_clip`, `remove_clip`, `set_notes` |
 | `list_patterns` | `add_pattern_track`, `add_pattern_clip`, `set_steps` |
@@ -87,7 +87,10 @@ There is one tool for each control socket method:
   `add_pattern_clip` places it in the song. `set_steps` turns steps on and off and changes
   the step count. A Pattern Editor clip cannot move, change its length or be removed.
 - Automation: `add_automation_track` adds an automation track, and `add_automation_clip`
-  adds a clip to it. `set_automation_targets` links knobs to the clip and unlinks them. All
+  adds a clip to it. The track switch "Hold after clip end" (`hold`, default true) makes a
+  clip hold its last value after its end. With `hold` false, in a gap between clips the knobs
+  go back to their controllers (for example a Macro to the APC). Set it with
+  `add_automation_track` or `edit_track`; `list_tracks` shows it. `set_automation_targets` links knobs to the clip and unlinks them. All
   knobs of one clip must have the same range and scale. A link to a clip with no points adds
   a point at 0 with the knob's value. `set_automation` changes the points, the progression
   (`discrete`, `linear` or `cubic`) and the tension. A point start is in beats from the clip
