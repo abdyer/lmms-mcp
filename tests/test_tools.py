@@ -137,7 +137,11 @@ RESULTS: dict[str, Any] = {
     "set_notes": {"clip": {**CLIP, "start": 192, "length": 384}, "added": 1, "removed": 1, "note_count": 2},
     "add_automation_track": {
         **{k: v for k, v in TRACK_ENTRY.items() if k not in ("instrument", "volume", "pan", "mixer_channel")},
-        "type": "automation", "name": "Auto", "path": 'tracks/"Auto"', "clip_count": 0,
+        "type": "automation", "name": "Auto", "path": 'tracks/"Auto"', "clip_count": 0, "hold": True,
+    },
+    "edit_track": {
+        **{k: v for k, v in TRACK_ENTRY.items() if k not in ("instrument", "volume", "pan", "mixer_channel")},
+        "type": "automation", "name": "K1", "path": 'tracks/"K1"', "clip_count": 2, "hold": False,
     },
     "add_automation_clip": {**CLIP_ENTRY, **AUTO_CLIP, "kind": "automation", "start": 768, "length": 192},
     "get_automation": {
@@ -285,6 +289,9 @@ CALLS = [
     ),
     ("add_automation_track", {}, {}),
     ("add_automation_track", {"name": "Sweep"}, {"name": "Sweep"}),
+    ("add_automation_track", {"name": "K1", "hold": False}, {"name": "K1", "hold": False}),
+    ("edit_track", {"track": "tracks/1", "hold": False}, {"track": "tracks/1", "hold": False}),
+    ("edit_track", {"track": "t", "hold": True}, {"track": "t", "hold": True}),
     ("add_automation_clip", {"track": "tracks/1", "start": 16}, {"track": "tracks/1", "start": 768}),
     ("add_automation_clip", {"track": "t", "start": 0.5, "length": 32}, {"track": "t", "start": 24, "length": 1536}),
     ("get_automation", {"clip": "g:clip:8"}, {"clip": "g:clip:8"}),
@@ -633,6 +640,23 @@ async def test_a_tangent_read_by_get_automation_goes_back_unchanged(client_for, 
     await call(client_for, fake, "set_automation", {"clip": "c", "add": [point]})
     sent = fake.sent[-1]["params"]["add"][0]
     assert sent == {k: v for k, v in RESULTS["get_automation"]["points"][1].items() if k != "locked_tan"}
+
+
+async def test_automation_tracks_give_hold(client_for, fake):
+    track = await call(client_for, fake, "add_automation_track")
+    assert track["hold"] is True
+    edited = await call(client_for, fake, "edit_track", {"track": "t", "hold": False})
+    assert (edited["name"], edited["hold"]) == ("K1", False)
+
+
+async def test_the_hold_descriptions_state_the_rules():
+    listed, _ = await tools()
+    by_name = {t.name: t for t in listed}
+    text = by_name["edit_track"].description
+    for words in ("One undo step", "Hold after clip end", "gap", "Pattern Editor"):
+        assert words in text, words
+    assert by_name["edit_track"].annotations.idempotent_hint is True
+    assert "hold" in by_name["add_automation_track"].input_schema["properties"]
 
 
 async def test_rename_track_gives_the_track_after_the_change(client_for, fake):
@@ -1518,7 +1542,7 @@ async def test_the_new_tools_have_the_right_annotations():
 async def test_the_primer_is_there_and_short():
     _, instructions = await tools()
     assert instructions == bridge.INSTRUCTIONS
-    assert len(instructions) < 5300
+    assert len(instructions) < 5450
     for word in ("beat", "quarter note", "C4 = 60", "handle", "path", "get_project_summary", "undo", "#<n>",
                  "find_files", "needs_file", "load_file", "file_types", "pattern_editor/", "set_steps",
                  'tracks/"Bass"/effects/"Delay"', 'mixer/"Drums"', "mixer/0", 'mixer/"Drums"/sends/"Reverb"',

@@ -90,7 +90,8 @@ nothing until the link is removed. off_beat_syncs and sync_off_beat show synced 
 off the beat.
 
 Automation: a clip with knob links but no points loses its links when the \
-project is saved and opened again.
+project is saved and opened again. A clip holds its last value after its end. \
+An automation track with hold false (edit_track) gives its knobs back to the APC in a gap.
 
 MIDI devices: a track plays from a MIDI keyboard or pad controller when \
 set_midi_devices gives it an input from list_midi_devices. Each list \
@@ -513,6 +514,28 @@ async def rename_track(
     return models.Track.model_validate(await call_lmms(ctx, "rename_track", {"track": track, "name": name}))
 
 
+@mcp.tool(annotations=IDEMPOTENT_EDIT)
+async def edit_track(
+    ctx: Context[LmmsLink],
+    track: TrackArg,
+    hold: Annotated[
+        bool,
+        Field(
+            description='"Hold after clip end" of a Song Editor automation track. true: a clip holds its '
+            "last value after its end. false: only the clip under the playhead moves its knobs."
+        ),
+    ],
+) -> models.Track:
+    """Change the switch "Hold after clip end" of an automation track. One undo step.
+
+    With hold false, in a gap between clips (and after the last clip) the knobs go back to
+    their controllers and to their live input, for example a Macro to the APC. A knob keeps
+    its last value until something else moves it. Clips in the Pattern Editor always hold:
+    a Pattern Editor row gives an error.
+    """
+    return models.Track.model_validate(await call_lmms(ctx, "edit_track", {"track": track, "hold": hold}))
+
+
 @mcp.tool(annotations=EDIT)
 async def load_file(
     ctx: Context[LmmsLink],
@@ -638,12 +661,21 @@ async def add_automation_track(
         str | None,
         Field(description='Optional name. It must contain a character that is not a space. Default: "Automation track".'),
     ] = None,
+    hold: Annotated[
+        bool,
+        Field(
+            description='"Hold after clip end". true (default): a clip holds its last value after its end. '
+            "false: in a gap between clips, the knobs go back to their controllers."
+        ),
+    ] = True,
 ) -> models.Track:
     """Add an automation track at the end of the Song Editor. This cannot be undone with undo.
 
     Then add a clip with add_automation_clip.
     """
-    params = {"name": name} if name is not None else {}
+    params: dict[str, Any] = {"name": name} if name is not None else {}
+    if not hold:
+        params["hold"] = False
     return models.Track.model_validate(await call_lmms(ctx, "add_automation_track", params))
 
 

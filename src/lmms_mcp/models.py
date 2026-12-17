@@ -126,6 +126,8 @@ class Track(Ref):
     effect_count: int | None = None
     # Instrument tracks and Pattern Editor rows: the MIDI device choices
     midi: TrackMidi | None = None
+    # Song Editor automation tracks only: "Hold after clip end"
+    hold: bool | None = None
 
 
 class TrackList(Result):
