@@ -9,6 +9,7 @@ Never write to stdout here: stdout carries the MCP messages. Logs go to stderr.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import sys
 from collections.abc import AsyncIterator, Mapping
@@ -127,6 +128,19 @@ async def lifespan(_server: MCPServer) -> AsyncIterator[LmmsLink]:
 
 
 mcp = MCPServer("lmms", instructions=INSTRUCTIONS, lifespan=lifespan)
+
+
+def tool(annotations: ToolAnnotations) -> Any:
+    """Register a tool. Its description is the docstring with no indent.
+
+    Python 3.13 removes the docstring indent when it compiles, but Python 3.10 to 3.12 do not,
+    and the SDK sends `__doc__` as it is. With `cleandoc` the model gets the same text on each Python.
+    """
+
+    def register(fn: Any) -> Any:
+        return mcp.tool(annotations=annotations, description=inspect.cleandoc(fn.__doc__ or ""))(fn)
+
+    return register
 
 
 async def call_lmms(ctx: Context[LmmsLink], method: str, params: Mapping[str, Any] | None = None) -> Any:
@@ -323,7 +337,7 @@ def steps_to_socket(steps: list[int | StepIn]) -> list[int | dict[str, int]]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def get_project_summary(ctx: Context[LmmsLink]) -> models.ProjectSummary:
     """Get the project: file, tempo, time signature, beats per bar, length, transport, loop, tracks and rack LFOs.
 
@@ -332,7 +346,7 @@ async def get_project_summary(ctx: Context[LmmsLink]) -> models.ProjectSummary:
     return models.ProjectSummary.from_socket(await call_lmms(ctx, "get_project_summary"))
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def list_tracks(
     ctx: Context[LmmsLink],
     track: Annotated[
@@ -354,13 +368,13 @@ async def list_tracks(
     return models.TrackList.model_validate(await call_lmms(ctx, "list_tracks", params))
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def list_clips(ctx: Context[LmmsLink], track: TrackArg) -> models.ClipList:
     """List the clips of a track in timeline order. Start and length are in beats from the song start."""
     return models.ClipList.from_socket(await call_lmms(ctx, "list_clips", {"track": track}))
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def get_notes(ctx: Context[LmmsLink], clip: ClipArg) -> models.Notes:
     """Get the notes of a MIDI clip, sorted by start, then pitch. Call this before set_notes.
 
@@ -369,7 +383,7 @@ async def get_notes(ctx: Context[LmmsLink], clip: ClipArg) -> models.Notes:
     return models.Notes.from_socket(await call_lmms(ctx, "get_notes", {"clip": clip}))
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def get_automation(ctx: Context[LmmsLink], clip: AutomationClipArg) -> models.Automation:
     """Get an automation clip: its progression, tension, value range, linked knobs and points.
 
@@ -381,7 +395,7 @@ async def get_automation(ctx: Context[LmmsLink], clip: AutomationClipArg) -> mod
     return models.Automation.from_socket(await call_lmms(ctx, "get_automation", {"clip": clip}))
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def list_patterns(
     ctx: Context[LmmsLink],
     pattern: Annotated[
@@ -399,7 +413,7 @@ async def list_patterns(
     return models.PatternList.from_socket(await call_lmms(ctx, "list_patterns", params))
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def list_plugins(ctx: Context[LmmsLink]) -> models.PluginList:
     """List the instrument plugins that can load. Give a plugin `name` to add_instrument_track.
 
@@ -409,7 +423,7 @@ async def list_plugins(ctx: Context[LmmsLink]) -> models.PluginList:
     return models.PluginList.model_validate(await call_lmms(ctx, "list_plugins"))
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def list_params(
     ctx: Context[LmmsLink],
     target: Annotated[
@@ -434,7 +448,7 @@ async def list_params(
     return models.ParamList.model_validate(await call_lmms(ctx, "list_params", {"target": target}))
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def find_files(
     ctx: Context[LmmsLink],
     query: Annotated[
@@ -473,7 +487,7 @@ async def find_files(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def add_instrument_track(
     ctx: Context[LmmsLink],
     plugin: Annotated[
@@ -498,7 +512,7 @@ async def add_instrument_track(
     return models.Track.model_validate(await call_lmms(ctx, "add_instrument_track", params))
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def rename_track(
     ctx: Context[LmmsLink],
     track: TrackArg,
@@ -514,7 +528,7 @@ async def rename_track(
     return models.Track.model_validate(await call_lmms(ctx, "rename_track", {"track": track, "name": name}))
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def edit_track(
     ctx: Context[LmmsLink],
     track: TrackArg,
@@ -536,7 +550,7 @@ async def edit_track(
     return models.Track.model_validate(await call_lmms(ctx, "edit_track", {"track": track, "hold": hold}))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def load_file(
     ctx: Context[LmmsLink],
     track: Annotated[
@@ -563,7 +577,7 @@ async def load_file(
     return models.LoadedFile.model_validate(await call_lmms(ctx, "load_file", {"track": track, "path": path}))
 
 
-@mcp.tool(annotations=DESTRUCTIVE)
+@tool(DESTRUCTIVE)
 async def remove_track(ctx: Context[LmmsLink], track: TrackArg) -> models.Removed:
     """Remove a track of any kind (instrument, sample, pattern or automation) and all its clips.
 
@@ -575,7 +589,7 @@ async def remove_track(ctx: Context[LmmsLink], track: TrackArg) -> models.Remove
     return models.Removed.model_validate(await call_lmms(ctx, "remove_track", {"track": track}))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def add_midi_clip(
     ctx: Context[LmmsLink],
     track: TrackArg,
@@ -592,7 +606,7 @@ async def add_midi_clip(
     return models.Clip.from_socket(await call_lmms(ctx, "add_midi_clip", params))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def add_pattern_track(
     ctx: Context[LmmsLink],
     name: Annotated[str | None, Field(description='Optional name. Default: "Pattern <n>".')] = None,
@@ -606,7 +620,7 @@ async def add_pattern_track(
     return models.Track.model_validate(await call_lmms(ctx, "add_pattern_track", params))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def add_pattern_clip(
     ctx: Context[LmmsLink],
     track: Annotated[str, Field(description='A pattern track handle or path, for example tracks/"Beat".')],
@@ -623,7 +637,7 @@ async def add_pattern_clip(
     return models.Clip.from_socket(await call_lmms(ctx, "add_pattern_clip", params))
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def set_steps(
     ctx: Context[LmmsLink],
     clip: Annotated[
@@ -654,7 +668,7 @@ async def set_steps(
     return models.Clip.from_socket(await call_lmms(ctx, "set_steps", params))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def add_automation_track(
     ctx: Context[LmmsLink],
     name: Annotated[
@@ -679,7 +693,7 @@ async def add_automation_track(
     return models.Track.model_validate(await call_lmms(ctx, "add_automation_track", params))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def add_automation_clip(
     ctx: Context[LmmsLink],
     track: Annotated[str, Field(description='An automation track handle or path, for example tracks/"Automation track".')],
@@ -699,7 +713,7 @@ async def add_automation_clip(
     return models.Clip.from_socket(await call_lmms(ctx, "add_automation_clip", params))
 
 
-@mcp.tool(annotations=DESTRUCTIVE)
+@tool(DESTRUCTIVE)
 async def set_automation(
     ctx: Context[LmmsLink],
     clip: AutomationClipArg,
@@ -747,7 +761,7 @@ async def set_automation(
     return models.AutomationChanged.from_socket(await call_lmms(ctx, "set_automation", params))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def set_automation_targets(
     ctx: Context[LmmsLink],
     clip: AutomationClipArg,
@@ -775,7 +789,7 @@ async def set_automation_targets(
     return models.AutomationTargets.from_socket(await call_lmms(ctx, "set_automation_targets", params))
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def edit_clip(
     ctx: Context[LmmsLink],
     clip: AnyClipArg,
@@ -807,7 +821,7 @@ async def edit_clip(
     return models.Clip.from_socket(await call_lmms(ctx, "edit_clip", params))
 
 
-@mcp.tool(annotations=DESTRUCTIVE)
+@tool(DESTRUCTIVE)
 async def remove_clip(ctx: Context[LmmsLink], clip: AnyClipArg) -> models.RemovedClip:
     """Remove a clip of any kind from the Song Editor, with its notes. One undo step.
 
@@ -818,7 +832,7 @@ async def remove_clip(ctx: Context[LmmsLink], clip: AnyClipArg) -> models.Remove
     return models.RemovedClip.from_socket(await call_lmms(ctx, "remove_clip", {"clip": clip}))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def duplicate_clip(
     ctx: Context[LmmsLink],
     clip: AnyClipArg,
@@ -850,7 +864,7 @@ async def duplicate_clip(
     return models.ClipsDuplicated.from_socket(await call_lmms(ctx, "duplicate_clip", params))
 
 
-@mcp.tool(annotations=DESTRUCTIVE)
+@tool(DESTRUCTIVE)
 async def set_notes(
     ctx: Context[LmmsLink],
     clip: ClipArg,
@@ -889,7 +903,7 @@ async def set_notes(
 _OMITTED: Any = object()
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def set_param(
     ctx: Context[LmmsLink],
     knob: Annotated[
@@ -931,7 +945,7 @@ async def set_param(
     return models.Knob.model_validate(await call_lmms(ctx, "set_param", params))
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def set_tempo(
     ctx: Context[LmmsLink],
     bpm: Annotated[int, Field(description="Beats per minute, a whole number from 10 to 999, for example 120.")],
@@ -944,7 +958,7 @@ async def set_tempo(
     return models.Tempo.model_validate(await call_lmms(ctx, "set_tempo", {"bpm": bpm}))
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def transport(
     ctx: Context[LmmsLink],
     action: Annotated[
@@ -963,7 +977,7 @@ async def transport(
     return models.Transport.from_socket(await call_lmms(ctx, "transport", params))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def set_loop(
     ctx: Context[LmmsLink],
     enabled: Annotated[bool | None, Field(description="true turns the loop on, false turns it off.")] = None,
@@ -981,7 +995,7 @@ async def set_loop(
     return models.Loop.from_socket(await call_lmms(ctx, "set_loop", params))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def undo(ctx: Context[LmmsLink]) -> models.Undone:
     """Undo the most recent change in LMMS, like Edit > Undo. It can be the user's own edit.
 
@@ -991,14 +1005,14 @@ async def undo(ctx: Context[LmmsLink]) -> models.Undone:
     return models.Undone()
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def redo(ctx: Context[LmmsLink]) -> models.Redone:
     """Redo the most recently undone change in LMMS, like Edit > Redo. List again to see the result."""
     await call_lmms(ctx, "redo")
     return models.Redone()
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def save_project(
     ctx: Context[LmmsLink],
     path: Annotated[
@@ -1018,7 +1032,7 @@ async def save_project(
     return models.Saved.model_validate(await call_lmms(ctx, "save_project", params))
 
 
-@mcp.tool(annotations=DESTRUCTIVE)
+@tool(DESTRUCTIVE)
 async def open_project(
     ctx: Context[LmmsLink],
     path: Annotated[str, Field(description="Absolute path of a song file that ends in .mmp or .mmpz.")],
@@ -1062,7 +1076,7 @@ EffectArg = Annotated[
 ]
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def find_effects(
     ctx: Context[LmmsLink],
     query: Annotated[
@@ -1088,7 +1102,7 @@ async def find_effects(
     return models.FoundEffects.model_validate(await call_lmms(ctx, "find_effects", params))
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def list_effects(ctx: Context[LmmsLink], target: ChainOwnerArg) -> models.EffectList:
     """List the effects of a track or a mixer channel, in the order in which they run.
 
@@ -1101,7 +1115,7 @@ async def list_effects(ctx: Context[LmmsLink], target: ChainOwnerArg) -> models.
     return models.EffectList.model_validate(await call_lmms(ctx, "list_effects", {"target": target}))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def add_effect(
     ctx: Context[LmmsLink],
     target: ChainOwnerArg,
@@ -1128,7 +1142,7 @@ async def add_effect(
     return models.Effect.model_validate(await call_lmms(ctx, "add_effect", params))
 
 
-@mcp.tool(annotations=DESTRUCTIVE)
+@tool(DESTRUCTIVE)
 async def remove_effect(ctx: Context[LmmsLink], effect: EffectArg) -> models.EffectRemoved:
     """Remove an effect with its settings. One undo step.
 
@@ -1138,7 +1152,7 @@ async def remove_effect(ctx: Context[LmmsLink], effect: EffectArg) -> models.Eff
     return models.EffectRemoved.model_validate(await call_lmms(ctx, "remove_effect", {"effect": effect}))
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def move_effect(
     ctx: Context[LmmsLink],
     effect: EffectArg,
@@ -1150,7 +1164,7 @@ async def move_effect(
     )
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def set_controller_targets(
     ctx: Context[LmmsLink],
     controller: Annotated[
@@ -1199,7 +1213,7 @@ async def set_controller_targets(
     return models.ControllerTargets.model_validate(await call_lmms(ctx, "set_controller_targets", params))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def set_midi_controller(
     ctx: Context[LmmsLink],
     knob: Annotated[
@@ -1278,7 +1292,7 @@ RackControllerArg = Annotated[
 ]
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def list_controllers(
     ctx: Context[LmmsLink],
     controller: Annotated[
@@ -1303,7 +1317,7 @@ async def list_controllers(
     return models.RackControllerList.model_validate(await call_lmms(ctx, "list_controllers", params))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def add_controller(
     ctx: Context[LmmsLink],
     name: Annotated[
@@ -1340,7 +1354,7 @@ async def add_controller(
     return models.RackController.model_validate(await call_lmms(ctx, "add_controller", params))
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def rename_controller(
     ctx: Context[LmmsLink],
     controller: RackControllerArg,
@@ -1355,7 +1369,7 @@ async def rename_controller(
     )
 
 
-@mcp.tool(annotations=DESTRUCTIVE)
+@tool(DESTRUCTIVE)
 async def remove_controller(ctx: Context[LmmsLink], controller: RackControllerArg) -> models.RackControllerRemoved:
     """Remove an LFO or Macro controller from the Controller Rack. Ask the user to confirm first: this cannot be undone; the links are cut.
 
@@ -1373,7 +1387,7 @@ async def remove_controller(ctx: Context[LmmsLink], controller: RackControllerAr
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def list_midi_devices(ctx: Context[LmmsLink]) -> models.MidiDevices:
     """List the MIDI input and output devices that LMMS knows, by their full names.
 
@@ -1396,7 +1410,7 @@ async def list_midi_devices(ctx: Context[LmmsLink]) -> models.MidiDevices:
     return models.MidiDevices.model_validate(await call_lmms(ctx, "list_midi_devices"))
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def set_midi_devices(
     ctx: Context[LmmsLink],
     track: TrackArg,
@@ -1448,7 +1462,7 @@ ChannelArg = Annotated[
 ]
 
 
-@mcp.tool(annotations=READ)
+@tool(READ)
 async def list_mixer_channels(
     ctx: Context[LmmsLink],
     channel: Annotated[
@@ -1465,7 +1479,7 @@ async def list_mixer_channels(
     return models.MixerChannelList.model_validate(await call_lmms(ctx, "list_mixer_channels", params))
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def add_mixer_channel(
     ctx: Context[LmmsLink],
     name: Annotated[
@@ -1483,7 +1497,7 @@ async def add_mixer_channel(
     return models.MixerChannel.model_validate(await call_lmms(ctx, "add_mixer_channel", params))
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def rename_mixer_channel(
     ctx: Context[LmmsLink],
     channel: ChannelArg,
@@ -1498,7 +1512,7 @@ async def rename_mixer_channel(
     )
 
 
-@mcp.tool(annotations=IDEMPOTENT_EDIT)
+@tool(IDEMPOTENT_EDIT)
 async def move_mixer_channel(
     ctx: Context[LmmsLink],
     channel: ChannelArg,
@@ -1514,7 +1528,7 @@ async def move_mixer_channel(
     )
 
 
-@mcp.tool(annotations=DESTRUCTIVE)
+@tool(DESTRUCTIVE)
 async def remove_mixer_channel(ctx: Context[LmmsLink], channel: ChannelArg) -> models.MixerChannelRemoved:
     """Remove a mixer channel and its effects. Ask the user to confirm first: this cannot be undone.
 
@@ -1528,7 +1542,7 @@ async def remove_mixer_channel(ctx: Context[LmmsLink], channel: ChannelArg) -> m
     )
 
 
-@mcp.tool(annotations=EDIT)
+@tool(EDIT)
 async def add_send(
     ctx: Context[LmmsLink],
     from_channel: Annotated[
@@ -1556,7 +1570,7 @@ async def add_send(
     return models.SendsChanged.model_validate(await call_lmms(ctx, "add_send", params))
 
 
-@mcp.tool(annotations=DESTRUCTIVE)
+@tool(DESTRUCTIVE)
 async def remove_send(
     ctx: Context[LmmsLink],
     from_channel: Annotated[str, Field(description='The channel that sends, for example mixer/"Drums".')],

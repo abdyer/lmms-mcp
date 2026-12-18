@@ -5,6 +5,7 @@ The tools run in the real server, through the in-memory client, on a fake connec
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 from collections.abc import AsyncIterator
@@ -1420,6 +1421,14 @@ def test_note_names():
 async def tools():
     async with Client(bridge.mcp, raise_exceptions=True) as client:
         return (await client.list_tools()).tools, client.instructions
+
+
+async def test_descriptions_have_no_docstring_indent():
+    # Python 3.13 removes the docstring indent when it compiles; Python 3.10 to 3.12 do not.
+    # The model must get the same text on each Python, with no indent.
+    listed, _ = await tools()
+    for tool in listed:
+        assert tool.description == inspect.cleandoc(tool.description), tool.name
 
 
 async def test_descriptions_are_short_and_every_argument_has_one():
